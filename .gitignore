@@ -2,3 +2,5 @@
 node_modules/
 notes_outputs/
 uploads/
+/*.pdf
+/*.md
