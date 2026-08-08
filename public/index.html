@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PDF Notes</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --background: #f6f8fb;
+      --surface: #ffffff;
+      --surface-soft: #f8fafc;
+      --border: #e5e7eb;
+      --primary: #2563eb;
+      --primary-soft: #dbeafe;
+      --text: #1f2937;
+      --text-muted: #6b7280;
+      --shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+      --success: #16a34a;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: 'Poppins', sans-serif;
+      background: var(--background);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      padding: 1.5rem 1rem;
+    }
+
+    .container {
+      max-width: 760px;
+      width: 100%;
+    }
+
+    header {
+      margin-bottom: 1rem;
+    }
+
+    h1 {
+      font-size: 1.5rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 0.75rem;
+      padding: 1.25rem;
+      box-shadow: var(--shadow);
+      margin-bottom: 1rem;
+    }
+
+    .dropzone {
+      border: 1px dashed #cbd5e1;
+      border-radius: 0.65rem;
+      padding: 1.5rem 1rem;
+      text-align: center;
+      cursor: pointer;
+      transition: all 0.25s ease;
+      background: var(--surface-soft);
+    }
+
+    .dropzone:hover,
+    .dropzone.dragover {
+      border-color: var(--primary);
+      background: #eff6ff;
+      box-shadow: none;
+    }
+
+    .dropzone svg {
+      width: 34px;
+      height: 34px;
+      color: var(--primary);
+      margin-bottom: 0.6rem;
+    }
+
+    .form-group {
+      margin-bottom: 1rem;
+    }
+
+    label {
+      display: block;
+      font-weight: 600;
+      font-size: 0.85rem;
+      margin-bottom: 0.4rem;
+      color: var(--text);
+    }
+
+    input[type="text"],
+    input[type="password"],
+    select {
+      width: 100%;
+      padding: 0.75rem 0.85rem;
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 0.5rem;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 0.95rem;
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    input[type="text"]:focus,
+    input[type="password"]:focus,
+    select:focus {
+      outline: none;
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+    }
+
+    .btn {
+      width: 100%;
+      padding: 0.8rem 1rem;
+      background: var(--primary);
+      color: #fff;
+      border: none;
+      border-radius: 0.5rem;
+      font-weight: 700;
+      font-size: 1rem;
+      cursor: pointer;
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
+      box-shadow: none;
+    }
+
+    .btn:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 4px 12px rgba(37, 99, 235, 0.18);
+    }
+
+    .btn:disabled {
+      opacity: 0.65;
+      cursor: not-allowed;
+      transform: none;
+      box-shadow: none;
+    }
+
+    .terminal {
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 0.5rem;
+      padding: 1rem;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.92rem;
+      color: #334155;
+      min-height: 180px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      line-height: 1.75;
+    }
+
+    .results-actions {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.6rem;
+      margin-top: 1rem;
+    }
+
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.65rem;
+      width: 100%;
+      padding: 0.95rem 1rem;
+      background: #fff;
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 0.5rem;
+      text-decoration: none;
+      font-weight: 600;
+      transition: transform 0.15s ease, border-color 0.15s ease;
+    }
+
+    .btn-secondary:hover {
+      transform: translateY(-1px);
+      border-color: var(--primary);
+    }
+
+    .hidden {
+      display: none !important;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>PDF Notes</h1>
+    </header>
+
+    <div class="card" id="upload-card">
+      <form id="transcode-form">
+        <div class="form-group">
+          <label for="api-key">API key <span style="font-weight: 400; color: var(--text-muted);">(optional)</span></label>
+          <input type="password" id="api-key" placeholder="Use .env key or enter one">
+        </div>
+
+        <div class="form-group">
+          <label for="model-select">Model</label>
+          <select id="model-select">
+            <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Latest · Free Tier · Cost Efficient)</option>
+            <option value="gemini-3.6-flash" selected>gemini-3.6-flash</option>
+            <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite (Free Tier · Fast)</option>
+            <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+            <option value="gemini-2.5-pro">gemini-2.5-pro (Deep Reasoning · Paid / High Quota)</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label>PDF files</label>
+          <div class="dropzone" id="dropzone">
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+            </svg>
+            <p id="file-label">Choose or drop PDF files</p>
+            <input type="file" id="pdf-file" accept="application/pdf" multiple style="display: none;">
+          </div>
+        </div>
+
+        <button type="submit" class="btn" id="submit-btn" disabled>Generate notes</button>
+      </form>
+    </div>
+
+    <div class="card hidden" id="status-card">
+      <div class="terminal" id="terminal">Waiting…</div>
+      
+      <div class="results-actions hidden" id="download-box"></div>
+    </div>
+  </div>
+
+  <script>
+    const dropzone = document.getElementById('dropzone');
+    const fileInput = document.getElementById('pdf-file');
+    const fileLabel = document.getElementById('file-label');
+    const submitBtn = document.getElementById('submit-btn');
+    const form = document.getElementById('transcode-form');
+    const statusCard = document.getElementById('status-card');
+    const terminal = document.getElementById('terminal');
+    const downloadBox = document.getElementById('download-box');
+
+    let selectedFiles = [];
+    let currentEventSource = null;
+
+    const resetEventSource = () => {
+      if (currentEventSource) {
+        currentEventSource.close();
+        currentEventSource = null;
+      }
+    };
+
+    dropzone.addEventListener('click', () => fileInput.click());
+
+    const updateFileLabel = () => {
+      if (selectedFiles.length === 0) {
+        fileLabel.innerText = 'Choose or drop PDF files';
+        submitBtn.disabled = true;
+        return;
+      }
+      if (selectedFiles.length === 1) {
+        const file = selectedFiles[0];
+        fileLabel.innerText = `Selected: ${file.name} (${(file.size / 1024 / 1024).toFixed(2)} MB)`;
+      } else {
+        fileLabel.innerText = `Selected ${selectedFiles.length} files`;
+      }
+      submitBtn.disabled = false;
+    };
+
+    fileInput.addEventListener('change', (e) => {
+      if (e.target.files.length > 0) {
+        selectedFiles = Array.from(e.target.files);
+        updateFileLabel();
+      }
+    });
+
+    dropzone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropzone.classList.add('dragover');
+    });
+
+    dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
+
+    dropzone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropzone.classList.remove('dragover');
+      if (e.dataTransfer.files.length > 0) {
+        selectedFiles = Array.from(e.dataTransfer.files);
+        fileInput.files = e.dataTransfer.files;
+        updateFileLabel();
+      }
+    });
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (selectedFiles.length === 0) return;
+
+      submitBtn.disabled = true;
+      statusCard.classList.remove('hidden');
+      terminal.innerText = 'Uploading PDFs & Initializing Transcoder...\n';
+      downloadBox.classList.add('hidden');
+      downloadBox.innerHTML = '';
+      resetEventSource();
+
+      const formData = new FormData();
+      selectedFiles.forEach((file) => formData.append('pdfs', file));
+      const apiKey = document.getElementById('api-key').value;
+      if (apiKey) formData.append('apiKey', apiKey);
+      const modelSelect = document.getElementById('model-select').value;
+      if (modelSelect) formData.append('modelName', modelSelect);
+
+      try {
+        const response = await fetch('/api/transcode', {
+          method: 'POST',
+          body: formData
+        });
+
+        if (!response.ok) {
+          let message = 'Pipeline launch failed';
+          const body = await response.text();
+          try {
+            const err = JSON.parse(body);
+            message = err.error || message;
+          } catch (_parseErr) {
+            message = body || message;
+          }
+          terminal.innerText += `\nError: ${message}`;
+          submitBtn.disabled = false;
+          return;
+        }
+
+        // Event stream for progress
+        resetEventSource();
+        currentEventSource = new EventSource('/api/logs');
+        currentEventSource.onmessage = (event) => {
+          const data = JSON.parse(event.data);
+          terminal.innerText += data.log + '\n';
+          terminal.scrollTop = terminal.scrollHeight;
+
+          if (data.status === 'COMPLETE') {
+            resetEventSource();
+            submitBtn.disabled = false;
+            if (Array.isArray(data.outputs) && data.outputs.length > 0) {
+              downloadBox.innerHTML = '';
+
+              const downloadAllLink = document.createElement('a');
+              downloadAllLink.href = '/download/all';
+              downloadAllLink.target = '_blank';
+              downloadAllLink.className = 'btn-secondary';
+              downloadAllLink.style.fontWeight = '700';
+              downloadAllLink.innerHTML = `
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+                Download All PDFs
+              `;
+              downloadBox.appendChild(downloadAllLink);
+
+              data.outputs.forEach((outputFile) => {
+                const downloadLink = document.createElement('a');
+                downloadLink.href = `/download/pdf/${encodeURIComponent(outputFile)}`;
+                downloadLink.target = '_blank';
+                downloadLink.className = 'btn-secondary';
+                downloadLink.innerHTML = `
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M6 2h9l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"></path>
+                    <path d="M14 2v6h6"></path>
+                    <path d="M9 14h6M9 18h6"></path>
+                  </svg>
+                  ${outputFile}
+                `;
+                downloadBox.appendChild(downloadLink);
+              });
+
+              downloadBox.classList.remove('hidden');
+            }
+          } else if (data.status === 'ERROR') {
+            resetEventSource();
+            submitBtn.disabled = false;
+          }
+        };
+      } catch (err) {
+        terminal.innerText += `\nConnection failed: ${err.message}`;
+      }
+    });
+  </script>
+</body>
+</html>

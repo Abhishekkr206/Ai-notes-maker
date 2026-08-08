@@ -1,0 +1,163 @@
+"use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+const express_1 = __importDefault(require("express"));
+const multer_1 = __importDefault(require("multer"));
+const path_1 = __importDefault(require("path"));
+const fs_1 = __importDefault(require("fs"));
+const archiver = require('archiver');
+const config_1 = require("./config");
+const pdf_extractor_1 = require("./pdf-extractor");
+const gemini_client_1 = require("./gemini-client");
+const renderer_1 = require("./renderer");
+const app = (0, express_1.default)();
+const PORT = process.env.PORT || 3000;
+// Setup upload directory
+const uploadDir = path_1.default.resolve(process.cwd(), 'uploads');
+if (!fs_1.default.existsSync(uploadDir)) {
+    fs_1.default.mkdirSync(uploadDir, { recursive: true });
+}
+const storage = multer_1.default.diskStorage({
+    destination: (_req, _file, cb) => cb(null, uploadDir),
+    filename: (_req, file, cb) => cb(null, `input_${Date.now()}${path_1.default.extname(file.originalname)}`),
+});
+const upload = (0, multer_1.default)({
+    storage,
+    fileFilter: (_req, file, cb) => {
+        if (file.mimetype !== 'application/pdf') {
+            return cb(null, false);
+        }
+        cb(null, true);
+    },
+});
+app.use(express_1.default.static(path_1.default.resolve(process.cwd(), 'public')));
+app.use(express_1.default.json());
+// Server-Sent Events subscribers for live logs
+const logSubscribers = [];
+function broadcastLog(log, status = 'RUNNING', outputs = []) {
+    console.log(log);
+    const data = { log, status, outputs };
+    logSubscribers.forEach((res) => res.write(`data: ${JSON.stringify(data)}\n\n`));
+}
+app.get('/api/logs', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    logSubscribers.push(res);
+    req.on('close', () => {
+        const idx = logSubscribers.indexOf(res);
+        if (idx !== -1)
+            logSubscribers.splice(idx, 1);
+    });
+});
+const uploadHandler = upload.any();
+app.post('/api/transcode', (req, res, next) => {
+    uploadHandler(req, res, (err) => {
+        if (err) {
+            return next(err);
+        }
+        next();
+    });
+}, async (req, res) => {
+    const allUploadedFiles = req.files;
+    const uploadedFiles = allUploadedFiles?.filter((file) => file.mimetype === 'application/pdf');
+    if (!uploadedFiles || uploadedFiles.length === 0) {
+        res.status(400).json({ error: 'No PDF files uploaded.' });
+        return;
+    }
+    const userApiKey = req.body.apiKey;
+    if (userApiKey) {
+        config_1.CONFIG.geminiApiKey = userApiKey;
+    }
+    if (req.body.modelName) {
+        config_1.CONFIG.modelName = req.body.modelName;
+    }
+    if (!config_1.CONFIG.geminiApiKey) {
+        res.status(400).json({ error: 'GEMINI_API_KEY is missing. Please set it in .env or provide it in the form.' });
+        return;
+    }
+    res.json({ message: 'Pipeline started successfully.' });
+    (async () => {
+        try {
+            broadcastLog('Starting Humanities Textbook Transcoder Pipeline...');
+            broadcastLog(`Selected AI Model: ${config_1.CONFIG.modelName}`);
+            broadcastLog(`Uploading ${uploadedFiles.length} PDF file(s) for processing.`);
+            const pdfExtractor = new pdf_extractor_1.PdfExtractor();
+            const geminiClient = new gemini_client_1.GeminiClient();
+            const renderer = new renderer_1.StudyGuideRenderer();
+            const outputFiles = [];
+            for (const file of uploadedFiles) {
+                broadcastLog(`Processing file: ${file.originalname}`);
+                const pageTexts = await pdfExtractor.extractPages(file.path);
+                broadcastLog(`Extracted ${pageTexts.length} pages from ${file.originalname}.`);
+                const pageRangeLabel = `Pages ${path_1.default.basename(file.originalname).match(/(\d+[-–]\d+)/)?.[1] ?? `1-${pageTexts.length}`}`;
+                const pdfText = pageTexts.map((text, idx) => `--- PAGE ${idx + 1} ---\n${text}`).join('\n\n');
+                if (process.env.DEBUG_PDF_RAW === 'true') {
+                    const debugFileName = `${path_1.default.basename(file.originalname, path_1.default.extname(file.originalname))}.raw.txt`;
+                    const debugFilePath = path_1.default.join(config_1.CONFIG.outputDir, debugFileName);
+                    fs_1.default.mkdirSync(config_1.CONFIG.outputDir, { recursive: true });
+                    fs_1.default.writeFileSync(debugFilePath, pdfText, 'utf-8');
+                }
+                const markdownNotes = await geminiClient.generateNotesForPdf(pdfText, pageRangeLabel);
+                const outputFileName = `notes_${file.originalname}`;
+                const outputPdfPath = path_1.default.join(config_1.CONFIG.outputDir, outputFileName);
+                await renderer.renderPdf(markdownNotes, outputPdfPath, pageRangeLabel);
+                outputFiles.push(outputFileName);
+                broadcastLog(`Saved output PDF: ${outputFileName}`);
+            }
+            broadcastLog('All PDFs have been processed successfully.', 'COMPLETE', outputFiles);
+        }
+        catch (err) {
+            broadcastLog(`Pipeline Error: ${err.message || String(err)}`, 'ERROR');
+        }
+    })();
+});
+app.get('/download/all', (req, res) => {
+    if (!fs_1.default.existsSync(config_1.CONFIG.outputDir)) {
+        res.status(404).send('No output files available.');
+        return;
+    }
+    const outputFiles = fs_1.default.readdirSync(config_1.CONFIG.outputDir).filter((file) => file.endsWith('.pdf'));
+    if (outputFiles.length === 0) {
+        res.status(404).send('No PDF outputs available.');
+        return;
+    }
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', 'attachment; filename="all_notes_pdfs.zip"');
+    const archiveInstance = archiver('zip', { zlib: { level: 9 } });
+    archiveInstance.pipe(res);
+    archiveInstance.on('error', (err) => {
+        res.status(500).send({ error: err.message });
+    });
+    for (const file of outputFiles) {
+        const filePath = path_1.default.join(config_1.CONFIG.outputDir, file);
+        archiveInstance.file(filePath, { name: file });
+    }
+    archiveInstance.finalize();
+});
+app.get('/download/pdf/:filename', (req, res) => {
+    const fileName = String(req.params.filename);
+    const fullPath = path_1.default.join(config_1.CONFIG.outputDir, fileName);
+    if (fs_1.default.existsSync(fullPath)) {
+        res.download(fullPath);
+    }
+    else {
+        res.status(404).send('PDF file not found.');
+    }
+});
+app.use((err, _req, res, _next) => {
+    if (err && err.name === 'MulterError') {
+        res.status(400).json({ error: err.message });
+        return;
+    }
+    console.error('Unhandled server error:', err);
+    res.status(500).json({ error: 'Internal server error.' });
+});
+app.listen(PORT, () => {
+    console.log(`\n====================================================`);
+    console.log(`🚀 Humanities Transcoder Web Dashboard is running!`);
+    console.log(`🌐 Open in Browser: http://localhost:${PORT}`);
+    console.log(`====================================================\n`);
+});
