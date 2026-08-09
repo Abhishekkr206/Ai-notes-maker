@@ -8,6 +8,7 @@ import {
   PDF_NOTES_EXHAUSTIVENESS,
   PDF_NOTES_STRICT_EXTRACTION,
   PDF_NOTES_AMBIGUITY_SAFETY,
+  PDF_NOTES_COMPACTNESS,
   normalizeArabicNumerals,
 } from './config';
 
@@ -35,8 +36,10 @@ ${pdfText}
 - पीडीएफ की जानकारी को प्राथमिक स्रोत मानें।
 - यदि पीडीएफ में कोई तथ्य मौजूद है, तो उसे बदलें नहीं; वही तथ्य रखें।
 - किसी भी नाम, संगठन, संक्षेप या उचित संज्ञा को स्रोत के अनुसार अक्षर-दर-अक्षर कॉपी करें। उन्हें परफ्रेज़ या अलग वर्तनी से न बदलें।
-- केवल तभी सामान्य ज्ञान जोड़ें जब पीडीएफ की सामग्री को स्पष्ट करने की आवश्यकता हो।
-- सामान्य ज्ञान से कभी भी पीडीएफ की जानकारी को ओवरराइड या उलट न करें।
+      - सामान्य ज्ञान बिल्कुल न जोड़ें, भले ही OCR पाठ अधूरा या असामान्य लगे।
+      - यदि कोई तथ्य OCR पाठ में स्पष्ट रूप से उपलब्ध नहीं है, तो उसे छोड़ें या [अस्पष्ट स्रोत: सत्यापन आवश्यक] लिखें।
+      - किसी भी तथ्य के लिए दूसरा संभावित मान, अनुमानित मान, या अपनी ओर से सुधार न लिखें।
+      - स्रोत में [PDF NATIVE NUMERIC REFERENCE] दिखाई दे तो उसमें दिए गए अंक, दशमलव और राशियों को प्राथमिक/अधिकृत मानें। इस संदर्भ टैग को अंतिम नोट्स में न लिखें।
 - किसी अन्य पीडीएफ या बाहरी दस्तावेज़ का संदर्भ न लें।
 - शीर्षक/उपशीर्षक केवल स्रोत सामग्री के आधार पर बनाएं।
 - मुख्य दस्तावेज़ शीर्षक, कवर पेज, या बैनर न बनाएं।
@@ -52,6 +55,7 @@ ${pdfText}
         PDF_NOTES_EXHAUSTIVENESS,
         PDF_NOTES_STRICT_EXTRACTION,
         PDF_NOTES_AMBIGUITY_SAFETY,
+        PDF_NOTES_COMPACTNESS,
       ].join('\n\n');
       const response = await this.ai.models.generateContent({
         model: CONFIG.modelName,
@@ -67,8 +71,58 @@ ${pdfText}
           maxOutputTokens: CONFIG.maxOutputTokens,
         } as any,
       });
-      return normalizeArabicNumerals(response.text || '');
+      const normalized = normalizeArabicNumerals(response.text || '');
+      return this.guardUnsupportedNumbers(normalized, pdfText);
     });
+  }
+
+  /**
+   * Prevent the model from presenting a number that is not present on the
+   * source page it cited as a confident fact. This is deliberately conservative:
+   * it only guards bullets with an explicit page citation and leaves uncited
+   * prose untouched rather than guessing where it came from.
+   */
+  private guardUnsupportedNumbers(notes: string, sourceText: string): string {
+    const pages = new Map<number, string>();
+    const pagePattern = /--- PAGE (\d+) ---([\s\S]*?)(?=--- PAGE \d+ ---|$)/g;
+    let pageMatch: RegExpExecArray | null;
+    while ((pageMatch = pagePattern.exec(sourceText)) !== null) {
+      pages.set(Number(pageMatch[1]), normalizeArabicNumerals(pageMatch[2]));
+    }
+
+    let guarded = 0;
+    const output = notes.split('\n').map((line) => {
+      const citation = line.match(/[\[(]?पृष्ठ\s*(\d+)[\])]?/);
+      if (!citation) return line;
+      const sourcePage = pages.get(Number(citation[1]));
+      if (!sourcePage) return line;
+
+      const nativeReference = sourcePage.match(/\[PDF NATIVE NUMERIC REFERENCE\]([\s\S]*)/);
+      const authoritativeSource = nativeReference ? nativeReference[1] : sourcePage;
+      const sourceNumbers = new Set(
+        authoritativeSource.match(/\d[\d,]*(?:\.\d+)?%?/g) || [],
+      );
+      const citationStart = citation.index ?? -1;
+      const citationEnd = citationStart + citation[0].length;
+      const numericPattern = /₹?\d[\d,]*(?:\.\d+)?%?/g;
+      return line.replace(numericPattern, (token, offset: number) => {
+        if (offset >= citationStart && offset < citationEnd) return token;
+        const plain = token.replace(/^₹/, '');
+        const isYear = /^(19|20)\d{2}$/.test(plain);
+        const needsGuard =
+          !isYear &&
+          (plain.length >= 3 || /[,%.]/.test(plain) || /₹/.test(token)) &&
+          !sourceNumbers.has(plain);
+        if (!needsGuard) return token;
+        guarded += 1;
+        return '[अस्पष्ट स्रोत: सत्यापन आवश्यक]';
+      });
+    }).join('\n');
+
+    if (guarded > 0) {
+      console.warn(`Source numeric guard flagged ${guarded} unsupported value(s).`);
+    }
+    return output;
   }
 
   private async executeWithBackoff<T>(apiFn: () => Promise<T>): Promise<T> {

@@ -1,0 +1,39 @@
+
+> humanities-textbook-transcoder@1.0.0 server
+> ts-node src/server.ts
+
+
+====================================================
+🚀 Humanities Transcoder Web Dashboard is running!
+🌐 Open in Browser: http://localhost:3000
+====================================================
+
+Starting Humanities Textbook Transcoder Pipeline...
+Selected AI Model: gemini-3.6-flash
+Uploading 1 PDF file(s) for processing.
+Processing file: pdf1_3-20.pdf
+Suspicious Devanagari spacing/encoding detected; running Hindi OCR fallback.
+Numeric OCR corrections applied: 2.
+Numeric OCR corrections applied: 2.
+OCR page 18/18 best confidence: 79.0.
+OCR page 18/18 best confidence: 79.0.
+OCR rendered page 18/18.
+OCR rendered page 18/18.
+Numeric OCR corrections applied: 11.
+Numeric OCR corrections applied: 11.
+OCR page 8/18 best confidence: 79.0.
+OCR page 8/18 best confidence: 79.0.
+OCR rendered page 8/18.
+OCR rendered page 8/18.
+Numeric OCR corrections applied: 3.
+Numeric OCR corrections applied: 3.
+OCR page 17/18 best confidence: 80.0.
+OCR page 17/18 best confidence: 80.0.
+OCR rendered page 17/18.
+OCR rendered page 17/18.
+Numeric OCR corrections applied: 4.
+Numeric OCR corrections applied: 4.
+OCR page 3/18 best confidence: 82.0.
+OCR page 3/18 best confidence: 82.0.
+OCR rendered page 3/18.
+OCR rendered page 3/18.

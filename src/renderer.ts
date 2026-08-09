@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import os from 'os';
 import { marked } from 'marked';
 import puppeteer from 'puppeteer';
 import { ensurePageWaitForTimeout } from './puppeteer-compat';
@@ -27,12 +28,22 @@ export class StudyGuideRenderer {
     const fullHtml = `<html lang="hi"><head><meta charset="utf-8"><style>${this.getCss()}</style></head><body>${bodyHtml}</body></html>`;
 
     console.log('🌐 Launching Puppeteer headless browser for PDF rendering...');
-    const browser = await puppeteer.launch({
-      headless: true,
-      args: ['--no-sandbox', '--disable-setuid-sandbox'],
-    });
+    const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pdf-notes-chrome-'));
+    let browser: any;
 
     try {
+      browser = await puppeteer.launch({
+        headless: true,
+        timeout: 120000,
+        userDataDir: profileDir,
+        args: [
+          '--no-sandbox',
+          '--disable-setuid-sandbox',
+          '--disable-dev-shm-usage',
+          '--no-first-run',
+          '--no-default-browser-check',
+        ],
+      });
       const page = await browser.newPage();
       ensurePageWaitForTimeout(page);
       await page.setContent(fullHtml, { waitUntil: 'domcontentloaded' });
@@ -49,7 +60,16 @@ export class StudyGuideRenderer {
       });
       console.log(`✨ PDF saved to: ${outputPdfPath}`);
     } finally {
-      await browser.close();
+      if (browser) {
+        try { await browser.close(); } catch (error) {
+          console.warn('Chrome close warning:', error);
+        }
+      }
+      try {
+        fs.rmSync(profileDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
+      } catch (error) {
+        console.warn('Temporary Chrome profile cleanup warning:', error);
+      }
     }
   }
 

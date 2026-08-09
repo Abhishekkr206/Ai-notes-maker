@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.PDF_NOTES_AMBIGUITY_SAFETY = exports.PDF_NOTES_STRICT_EXTRACTION = exports.PDF_NOTES_EXHAUSTIVENESS = exports.PDF_NOTES_REQUIRED_CATEGORIES = exports.PDF_NOTES_HEADING_GUIDELINES = exports.PDF_NOTES_NEGATIVE_EXAMPLE = exports.PDF_NOTES_SYSTEM_PROMPT = exports.CONFIG = void 0;
+exports.PDF_NOTES_AMBIGUITY_SAFETY = exports.PDF_NOTES_COMPACTNESS = exports.PDF_NOTES_STRICT_EXTRACTION = exports.PDF_NOTES_EXHAUSTIVENESS = exports.PDF_NOTES_REQUIRED_CATEGORIES = exports.PDF_NOTES_HEADING_GUIDELINES = exports.PDF_NOTES_NEGATIVE_EXAMPLE = exports.PDF_NOTES_SYSTEM_PROMPT = exports.CONFIG = void 0;
 exports.normalizeArabicNumerals = normalizeArabicNumerals;
 const dotenv_1 = __importDefault(require("dotenv"));
 const path_1 = __importDefault(require("path"));
@@ -26,13 +26,14 @@ Follow these rules strictly for every PDF and every topic type:
 4. DENSE BULLETS: Merge each Æ pairing with its Ü follow-up facts into a single tight bullet wherever possible.
 5. NO FACTS DROPPED: Do not omit, generalize, or soften any answer from the source. Every answer must remain recoverable from the output.
 6. COPY PROPER NOUNS EXACTLY: Any exact name, organization, acronym, or proper noun found in the source must be copied character-for-character. Do not paraphrase, guess, or invent alternate spellings.
-7. NO FILLER: Do not add explanatory sentences, background context, or commentary beyond the exact facts.
+7. NO FILLER OR OUTSIDE KNOWLEDGE: Do not add explanatory sentences, background context, general knowledge, or plausible completions beyond the exact facts in the source.
 8. SAME INFORMATION DENSITY: Maintain the same density as the source. If the source contains multiple numbers, dates, names, or entities, keep them all in the bullet.
 9. UNIFORM ACROSS TOPICS: Apply the same bullet-merging style to politics, sports, science, economy, international, etc.
 10. HINDI ONLY: Output must be entirely in Hindi.
 11. NO COVER PAGE: Do not generate a cover page, banner, or global document title.
 12. NO INVENTED SECTIONS: Do not create chapter/section numbering like "Chapter 1" or "Section 1.1" unless the source already uses it.
-13. BULLET FORMAT: Use compact bullet points, where each bullet retains one Æ main fact plus its related Ü follow-ups as one merged record.`;
+13. BULLET FORMAT: Use compact bullet points, where each bullet retains one Æ main fact plus its related Ü follow-ups as one merged record.
+14. NO INVENTED ALTERNATES: Never invent a second value, alternate reading, interpretation, or correction. If the source does not clearly contain the value, write only [अस्पष्ट स्रोत: सत्यापन आवश्यक].`;
 // Add a short negative-example to discourage the model from "correcting" or substituting
 // source proper nouns with its internal knowledge. This will be appended by clients
 // that send system instructions alongside user prompts.
@@ -44,10 +45,11 @@ other name (for example, do NOT output "बसवराज बोम्मई").
 exports.PDF_NOTES_HEADING_GUIDELINES = `
 Output structure requirements (STRICT):
 - Use Markdown headings to organise the notes. Each major topic must start with a H2 heading: ` + '##' + ` Topic Name
-- Within a major topic, use H3 headings for subtopics where appropriate: ` + '###' + ` Subtopic
+- Use H3 headings only when the source has a clear separate subsection. Do not create a heading for every fact, scheme, date, or list.
 - Keep bullets compact. Under each heading, provide dense bullets (no long paragraphs).
 - If the PDF uses explicit sections or titles, reuse those exact titles as headings (copy verbatim).
-- At the top, include a short Table of Contents listing H2 headings with page references when available.
+- Include a short Table of Contents only when the notes contain 3 or more H2 sections.
+- Use one source note at the end of a section; do not append a page citation to every bullet.
 `;
 // Recommended category buckets. The generator SHOULD place facts under these H2 headings
 // where they belong. If a fact doesn't clearly belong, put it under ` + '## अन्य' + `.
@@ -79,8 +81,17 @@ Strict extraction policy (MANDATORY):
 - You are a strict data extractor. Only summarize facts explicitly stated in the provided text.
 - Do not add outside knowledge, make predictions, or invent any programs, schemes, dates, or figures not present in the source.
 - If the exact detail is missing from the source, do not guess; omit it.
-- When listing a major fact, include the exact source sentence or the page number.
+- When listing a major fact, preserve the source meaning without expanding the entire sentence. Page references may be grouped once per section.
 - Preserve the original phrasing of the source when it is already concise and factual.
+`;
+exports.PDF_NOTES_COMPACTNESS = `
+Compact revision format (MANDATORY):
+- Produce concise revision notes, not a rewritten textbook.
+- Aim for roughly 1.1x to 1.5x the source length, never more than 1.75x unless the source contains essential tables or lists.
+- Prefer one dense bullet over several labeled subheadings.
+- Remove repeated framing unless it carries a source fact.
+- Do not repeat the same fact in multiple categories.
+- Group page citations by section.
 `;
 exports.PDF_NOTES_AMBIGUITY_SAFETY = `
 Ambiguity safety rule (MANDATORY):

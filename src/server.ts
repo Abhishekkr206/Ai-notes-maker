@@ -2,6 +2,7 @@ import express, { Request, Response } from 'express';
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
+import util from 'util';
 const archiver = require('archiver') as any;
 import { CONFIG } from './config';
 import { PdfExtractor } from './pdf-extractor';
@@ -10,6 +11,19 @@ import { StudyGuideRenderer } from './renderer';
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+const nativeConsoleLog = console.log.bind(console);
+const nativeConsoleWarn = console.warn.bind(console);
+const nativeConsoleError = console.error.bind(console);
+
+function formatDuration(milliseconds: number): string {
+  const totalSeconds = Math.max(0, Math.round(milliseconds / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) return `${hours}h ${minutes}m ${seconds}s`;
+  if (minutes > 0) return `${minutes}m ${seconds}s`;
+  return `${seconds}s`;
+}
 
 // Setup upload directory
 const uploadDir = path.resolve(process.cwd(), 'uploads');
@@ -37,9 +51,14 @@ app.use(express.json());
 // Server-Sent Events subscribers for live logs
 const logSubscribers: Response[] = [];
 
-function broadcastLog(log: string, status: 'RUNNING' | 'COMPLETE' | 'ERROR' = 'RUNNING', outputs: string[] = []) {
-  console.log(log);
-  const data = { log, status, outputs };
+function broadcastLog(
+  log: string,
+  status: 'RUNNING' | 'COMPLETE' | 'ERROR' = 'RUNNING',
+  outputs: string[] = [],
+  timings: Array<{ file: string; milliseconds: number; formatted: string }> = [],
+) {
+  nativeConsoleLog(log);
+  const data = { log, status, outputs, timings };
   logSubscribers.forEach((res) => res.write(`data: ${JSON.stringify(data)}\n\n`));
 }
 
@@ -89,6 +108,23 @@ app.post('/api/transcode', (req: Request, res: Response, next: Function) => {
   res.json({ message: 'Pipeline started successfully.' });
 
   (async () => {
+    const previousConsoleLog = console.log;
+    const previousConsoleWarn = console.warn;
+    const previousConsoleError = console.error;
+    const forwardPipelineLog = (...args: any[]) => {
+      const message = util.format(...args);
+      broadcastLog(message);
+    };
+    console.log = forwardPipelineLog;
+    console.warn = (...args: any[]) => {
+      const message = util.format(...args);
+      broadcastLog(message);
+    };
+    console.error = (...args: any[]) => {
+      const message = util.format(...args);
+      broadcastLog(message);
+    };
+
     try {
       broadcastLog('Starting Humanities Textbook Transcoder Pipeline...');
       broadcastLog(`Selected AI Model: ${CONFIG.modelName}`);
@@ -98,8 +134,11 @@ app.post('/api/transcode', (req: Request, res: Response, next: Function) => {
       const geminiClient = new GeminiClient();
       const renderer = new StudyGuideRenderer();
       const outputFiles: string[] = [];
+      const timingResults: Array<{ file: string; milliseconds: number; formatted: string }> = [];
+      const batchStartedAt = Date.now();
 
       for (const file of uploadedFiles) {
+        const fileStartedAt = Date.now();
         broadcastLog(`Processing file: ${file.originalname}`);
 
         const pageTexts = await pdfExtractor.extractPages(file.path);
@@ -122,11 +161,21 @@ app.post('/api/transcode', (req: Request, res: Response, next: Function) => {
         await renderer.renderPdf(markdownNotes, outputPdfPath, pageRangeLabel);
         outputFiles.push(outputFileName);
         broadcastLog(`Saved output PDF: ${outputFileName}`);
+        const fileMilliseconds = Date.now() - fileStartedAt;
+        const fileDuration = formatDuration(fileMilliseconds);
+        timingResults.push({ file: file.originalname, milliseconds: fileMilliseconds, formatted: fileDuration });
+        broadcastLog(`⏱ ${file.originalname} completed in ${fileDuration}.`);
       }
 
-      broadcastLog('All PDFs have been processed successfully.', 'COMPLETE', outputFiles);
+      const batchDuration = formatDuration(Date.now() - batchStartedAt);
+      broadcastLog(`⏱ Total time for ${uploadedFiles.length} PDF(s): ${batchDuration}.`);
+      broadcastLog('All PDFs have been processed successfully.', 'COMPLETE', outputFiles, timingResults);
     } catch (err: any) {
       broadcastLog(`Pipeline Error: ${err.message || String(err)}`, 'ERROR');
+    } finally {
+      console.log = previousConsoleLog;
+      console.warn = previousConsoleWarn;
+      console.error = previousConsoleError;
     }
   })();
 });

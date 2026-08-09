@@ -6,6 +6,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.StudyGuideRenderer = void 0;
 const fs_1 = __importDefault(require("fs"));
 const path_1 = __importDefault(require("path"));
+const os_1 = __importDefault(require("os"));
 const marked_1 = require("marked");
 const puppeteer_1 = __importDefault(require("puppeteer"));
 const puppeteer_compat_1 = require("./puppeteer-compat");
@@ -27,11 +28,21 @@ class StudyGuideRenderer {
         const bodyHtml = (await marked_1.marked.parse(finalMarkdown));
         const fullHtml = `<html lang="hi"><head><meta charset="utf-8"><style>${this.getCss()}</style></head><body>${bodyHtml}</body></html>`;
         console.log('🌐 Launching Puppeteer headless browser for PDF rendering...');
-        const browser = await puppeteer_1.default.launch({
-            headless: true,
-            args: ['--no-sandbox', '--disable-setuid-sandbox'],
-        });
+        const profileDir = fs_1.default.mkdtempSync(path_1.default.join(os_1.default.tmpdir(), 'pdf-notes-chrome-'));
+        let browser;
         try {
+            browser = await puppeteer_1.default.launch({
+                headless: true,
+                timeout: 120000,
+                userDataDir: profileDir,
+                args: [
+                    '--no-sandbox',
+                    '--disable-setuid-sandbox',
+                    '--disable-dev-shm-usage',
+                    '--no-first-run',
+                    '--no-default-browser-check',
+                ],
+            });
             const page = await browser.newPage();
             (0, puppeteer_compat_1.ensurePageWaitForTimeout)(page);
             await page.setContent(fullHtml, { waitUntil: 'domcontentloaded' });
@@ -49,7 +60,20 @@ class StudyGuideRenderer {
             console.log(`✨ PDF saved to: ${outputPdfPath}`);
         }
         finally {
-            await browser.close();
+            if (browser) {
+                try {
+                    await browser.close();
+                }
+                catch (error) {
+                    console.warn('Chrome close warning:', error);
+                }
+            }
+            try {
+                fs_1.default.rmSync(profileDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
+            }
+            catch (error) {
+                console.warn('Temporary Chrome profile cleanup warning:', error);
+            }
         }
     }
     getCss() {

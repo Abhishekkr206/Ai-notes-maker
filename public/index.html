@@ -190,6 +190,17 @@
     .hidden {
       display: none !important;
     }
+
+    .timing-box {
+      margin-top: 14px;
+      padding: 12px 14px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: #f8fafc;
+      color: var(--text);
+      line-height: 1.7;
+      font-size: 14px;
+    }
   </style>
 </head>
 <body>
@@ -233,6 +244,7 @@
 
     <div class="card hidden" id="status-card">
       <div class="terminal" id="terminal">Waiting…</div>
+      <div class="timing-box hidden" id="timing-box"></div>
       
       <div class="results-actions hidden" id="download-box"></div>
     </div>
@@ -247,6 +259,7 @@
     const statusCard = document.getElementById('status-card');
     const terminal = document.getElementById('terminal');
     const downloadBox = document.getElementById('download-box');
+    const timingBox = document.getElementById('timing-box');
 
     let selectedFiles = [];
     let currentEventSource = null;
@@ -308,6 +321,8 @@
       terminal.innerText = 'Uploading PDFs & Initializing Transcoder...\n';
       downloadBox.classList.add('hidden');
       downloadBox.innerHTML = '';
+      timingBox.classList.add('hidden');
+      timingBox.innerHTML = '';
       resetEventSource();
 
       const formData = new FormData();
@@ -348,6 +363,11 @@
           if (data.status === 'COMPLETE') {
             resetEventSource();
             submitBtn.disabled = false;
+            if (Array.isArray(data.timings) && data.timings.length > 0) {
+              timingBox.innerHTML = `<strong>Processing time</strong>${data.timings.map((item) =>
+                `<div>${item.file}: <b>${item.formatted}</b></div>`).join('')}`;
+              timingBox.classList.remove('hidden');
+            }
             if (Array.isArray(data.outputs) && data.outputs.length > 0) {
               downloadBox.innerHTML = '';
 

@@ -25,6 +25,12 @@ async function main() {
     if (process.env.REUSE_LATEST_EXTRACTION === 'true' && fs_1.default.existsSync(latestExtractionPath)) {
         console.log('Using latest OCR extraction from', latestExtractionPath);
         pdfText = fs_1.default.readFileSync(latestExtractionPath, 'utf-8');
+        const nativeReferences = await extractor.extractNativeNumericReferences(pdfPath);
+        const pageBlocks = pdfText.split(/(?=--- PAGE \d+ ---)/g);
+        pdfText = pageBlocks.map((block, index) => {
+            const reference = nativeReferences[index - 1] || '';
+            return reference ? `${block.trimEnd()}\n\n[PDF NATIVE NUMERIC REFERENCE]\n${reference}\n` : block;
+        }).join('\n');
         fs_1.default.writeFileSync(rawPath, pdfText, 'utf-8');
     }
     else if (process.env.REUSE_EXTRACTED_TEXT === 'true' && fs_1.default.existsSync(rawPath)) {

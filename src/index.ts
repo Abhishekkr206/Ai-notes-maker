@@ -14,6 +14,16 @@ function derivePageRangeLabel(filePath: string, pageCount: number): string {
   return `Pages 1-${pageCount}`;
 }
 
+function formatDuration(milliseconds: number): string {
+  const totalSeconds = Math.max(0, Math.round(milliseconds / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) return `${hours}h ${minutes}m ${seconds}s`;
+  if (minutes > 0) return `${minutes}m ${seconds}s`;
+  return `${seconds}s`;
+}
+
 async function main() {
   console.log('====================================================');
   console.log('       HUMANITIES TEXTBOOK TRANSCODER PIPELINE       ');
@@ -37,8 +47,10 @@ async function main() {
     const pdfExtractor = new PdfExtractor();
     const geminiClient = new GeminiClient();
     const renderer = new StudyGuideRenderer();
+    const batchStartedAt = Date.now();
 
     for (const rawPath of args) {
+      const fileStartedAt = Date.now();
       const pdfInputPath = path.resolve(rawPath);
       if (!fs.existsSync(pdfInputPath)) {
         throw new Error(`Input PDF file not found: ${pdfInputPath}`);
@@ -62,8 +74,10 @@ async function main() {
 
       console.log(`\n✅ Completed notes for ${path.basename(pdfInputPath)}.`);
       console.log(`   PDF Output: ${outputPdfPath}`);
+      console.log(`   ⏱ Processing time: ${formatDuration(Date.now() - fileStartedAt)}`);
     }
 
+    console.log(`⏱ Total batch time: ${formatDuration(Date.now() - batchStartedAt)}`);
     console.log('\n====================================================');
     console.log('🎉 PIPELINE COMPLETED SUCCESSFULLY!');
     console.log(`📁 Output directory: ${CONFIG.outputDir}`);

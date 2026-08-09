@@ -22,6 +22,27 @@ moduleLoader._load = function (request, parent, isMain) {
 };
 const pdfjs = require('pdfjs-dist/legacy/build/pdf.js');
 class PdfExtractor {
+    async extractNativeNumericReferences(pdfPath) {
+        const dataBuffer = fs_1.default.readFileSync(pdfPath);
+        const pageTexts = [];
+        await (0, pdf_parse_1.default)(dataBuffer, {
+            pagerender: async (pageData) => {
+                const textContent = await pageData.getTextContent();
+                const items = textContent.items
+                    .map((item) => ({ str: item.str, x: item.transform[4], y: item.transform[5] }))
+                    .sort((a, b) => Math.abs(b.y - a.y) > 2 ? b.y - a.y : a.x - b.x);
+                let lastY;
+                let pageText = '';
+                for (const item of items) {
+                    pageText += lastY === undefined || Math.abs(lastY - item.y) <= 2 ? item.str : '\n' + item.str;
+                    lastY = item.y;
+                }
+                pageTexts.push(pageText.trim());
+                return pageText.trim();
+            },
+        });
+        return pageTexts.map((page) => page.split(/\r?\n/).filter((line) => /\d/.test(line)).join('\n'));
+    }
     /**
      * Extracts text page by page from a PDF file buffer.
      * Returns an array of strings where array index 0 corresponds to Page 1.
@@ -73,7 +94,18 @@ class PdfExtractor {
             console.warn('Suspicious Devanagari spacing/encoding detected; running Hindi OCR fallback.');
             const ocrPages = await this.extractPagesWithNodeOcr(pdfPath, parseResult.numpages);
             if (ocrPages.length === parseResult.numpages) {
-                return ocrPages;
+                // Keep OCR for Hindi glyphs, but preserve the PDF text layer's numeric
+                // readings. The native layer is much more reliable for digits, commas,
+                // decimals, and currency values than image OCR.
+                return ocrPages.map((ocrPage, index) => {
+                    const nativeNumericLines = pagesText[index]
+                        .split(/\r?\n/)
+                        .filter((line) => /\d/.test(line))
+                        .join('\n');
+                    if (!nativeNumericLines)
+                        return ocrPage;
+                    return `${ocrPage}\n\n[PDF NATIVE NUMERIC REFERENCE]\n${nativeNumericLines}`;
+                });
             }
         }
         return pagesText;
@@ -101,15 +133,14 @@ class PdfExtractor {
         });
     }
     async extractPagesWithNodeOcr(pdfPath, pageCount) {
-        const worker = await (0, tesseract_js_1.createWorker)({
-            logger: () => { },
-            langPath: path_1.default.join(process.cwd(), 'ocr_data_best'),
-        });
-        const numericWorker = await (0, tesseract_js_1.createWorker)({
-            logger: () => { },
-            langPath: path_1.default.join(process.cwd(), 'ocr_data_best'),
-        });
-        const pagesText = [];
+        // Tesseract.js can deadlock while loading several copies of the large
+        // Hindi model. Keep one deterministic OCR pair; this preserves quality.
+        const workerCount = 1;
+        const hindiWorkers = [];
+        let numericWorker;
+        let numericQueue = Promise.resolve();
+        const pagesText = new Array(pageCount);
+        const renderedPages = [];
         const debugDir = path_1.default.join(process.cwd(), 'notes_outputs');
         const pdfData = new Uint8Array(fs_1.default.readFileSync(pdfPath));
         const loadingTask = pdfjs.getDocument({
@@ -119,16 +150,15 @@ class PdfExtractor {
         });
         const documentHandle = await loadingTask.promise;
         try {
-            await worker.loadLanguage('hin');
-            await worker.initialize('hin');
-            await numericWorker.loadLanguage('eng');
-            await numericWorker.initialize('eng');
-            for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
+            // Render sequentially first. PDF.js is not reliable when several page
+            // render operations share one document concurrently; OCR is parallelized
+            // only after all page images are ready.
+            const renderScale = Number(process.env.OCR_RENDER_SCALE || '4');
+            const scale = Number.isFinite(renderScale) && renderScale > 0 ? renderScale : 4;
+            for (let pageIndex = 0; pageIndex < pageCount; pageIndex += 1) {
+                const pageNumber = pageIndex + 1;
                 const pdfPage = await documentHandle.getPage(pageNumber);
-                const renderScale = Number(process.env.OCR_RENDER_SCALE || '4');
-                const viewport = pdfPage.getViewport({
-                    scale: Number.isFinite(renderScale) && renderScale > 0 ? renderScale : 4,
-                });
+                const viewport = pdfPage.getViewport({ scale });
                 const canvas = createCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height));
                 const context = canvas.getContext('2d');
                 await pdfPage.render({ canvasContext: context, viewport }).promise;
@@ -146,29 +176,51 @@ class PdfExtractor {
                 }
                 context.putImageData(pixels, 0, 0);
                 const processedPng = canvas.toBuffer('image/png');
+                renderedPages[pageIndex] = { raw: rawPng, processed: processedPng };
                 if (process.env.DEBUG_OCR_IMAGES === 'true') {
                     fs_1.default.mkdirSync(debugDir, { recursive: true });
                     fs_1.default.writeFileSync(path_1.default.join(debugDir, 'ocr_debug_page_' + pageNumber + '_raw.png'), rawPng);
                     fs_1.default.writeFileSync(path_1.default.join(debugDir, 'ocr_debug_page_' + pageNumber + '_processed.png'), processedPng);
                 }
+                console.log('Rendered OCR image ' + pageNumber + '/' + pageCount + '.');
+            }
+            for (let index = 0; index < workerCount; index += 1) {
+                const hindi = await (0, tesseract_js_1.createWorker)({
+                    logger: () => { },
+                    langPath: path_1.default.join(process.cwd(), 'ocr_data_best'),
+                });
+                await hindi.loadLanguage('hin');
+                await hindi.initialize('hin');
+                hindiWorkers.push(hindi);
+            }
+            numericWorker = await (0, tesseract_js_1.createWorker)({
+                logger: () => { },
+                langPath: path_1.default.join(process.cwd(), 'ocr_data_best'),
+            });
+            await numericWorker.loadLanguage('eng');
+            await numericWorker.initialize('eng');
+            const processPage = async (pageIndex) => {
+                const pageNumber = pageIndex + 1;
+                const hindi = hindiWorkers[pageIndex % workerCount];
+                const { raw: rawPng, processed: processedPng } = renderedPages[pageIndex];
                 const imageVariants = [
                     { name: 'processed', image: processedPng },
                     { name: 'raw', image: rawPng },
                 ];
                 const modes = pageNumber === 1 ? [4, 6] : [6];
                 let bestResult;
-                await worker.setParameters({
+                await hindi.setParameters({
                     preserve_interword_spaces: '1',
                     tessedit_char_whitelist: '',
                     tessedit_pageseg_mode: 6,
                 });
                 for (const variant of imageVariants) {
                     for (const mode of modes) {
-                        await worker.setParameters({
+                        await hindi.setParameters({
                             preserve_interword_spaces: '1',
                             tessedit_pageseg_mode: mode,
                         });
-                        const candidate = await worker.recognize(variant.image);
+                        const candidate = await hindi.recognize(variant.image);
                         const confidence = Number(candidate.data.confidence);
                         if (!bestResult || confidence > Number(bestResult.data.confidence)) {
                             bestResult = candidate;
@@ -179,26 +231,38 @@ class PdfExtractor {
                         }
                     }
                 }
-                const correctedText = await this.correctNumericTokens(numericWorker, rawPng, bestResult);
+                let releaseNumeric;
+                const previousNumericJob = numericQueue;
+                numericQueue = new Promise((resolve) => { releaseNumeric = resolve; });
+                let correctedText;
+                await previousNumericJob;
+                try {
+                    correctedText = await this.correctNumericTokens(numericWorker, rawPng, bestResult);
+                }
+                finally {
+                    releaseNumeric?.();
+                }
                 bestResult.data.text = correctedText;
                 const confidence = Number(bestResult.data.confidence);
                 if (Number.isFinite(confidence) && confidence < 45) {
                     console.warn('Low Hindi OCR confidence on page ' + pageNumber + ': ' + confidence.toFixed(1) + '.');
                 }
                 console.log('OCR page ' + pageNumber + '/' + pageCount + ' best confidence: ' + confidence.toFixed(1) + '.');
-                pagesText.push(String(bestResult.data.text || '').trim());
-                console.log('OCR rendered page ' + pageNumber + '/' + pageCount + '.');
+                pagesText[pageIndex] = String(bestResult.data.text || '').trim();
+                console.log('OCR completed page ' + pageNumber + '/' + pageCount + '.');
+            };
+            for (let pageIndex = 0; pageIndex < pageCount; pageIndex += 1) {
+                await processPage(pageIndex);
             }
         }
         finally {
-            try {
-                await worker.terminate();
+            await Promise.allSettled(hindiWorkers.map((worker) => worker.terminate()));
+            if (numericWorker) {
+                try {
+                    await numericWorker.terminate();
+                }
+                catch (e) { /* ignore */ }
             }
-            catch (e) { /* ignore */ }
-            try {
-                await numericWorker.terminate();
-            }
-            catch (e) { /* ignore */ }
             try {
                 await documentHandle.destroy();
             }
