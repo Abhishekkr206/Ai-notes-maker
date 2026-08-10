@@ -4,6 +4,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.PDF_NOTES_AMBIGUITY_SAFETY = exports.PDF_NOTES_COMPACTNESS = exports.PDF_NOTES_STRICT_EXTRACTION = exports.PDF_NOTES_EXHAUSTIVENESS = exports.PDF_NOTES_REQUIRED_CATEGORIES = exports.PDF_NOTES_HEADING_GUIDELINES = exports.PDF_NOTES_NEGATIVE_EXAMPLE = exports.PDF_NOTES_SYSTEM_PROMPT = exports.CONFIG = void 0;
+exports.getGeminiApiKeyPool = getGeminiApiKeyPool;
 exports.normalizeArabicNumerals = normalizeArabicNumerals;
 const dotenv_1 = __importDefault(require("dotenv"));
 const path_1 = __importDefault(require("path"));
@@ -17,6 +18,26 @@ exports.CONFIG = {
     maxRetries: 10,
     maxOutputTokens: parseInt(process.env.MAX_OUTPUT_TOKENS || '32768', 10),
 };
+function uniqueKeys(keys) {
+    const seen = new Set();
+    return keys
+        .map((key) => String(key || '').trim())
+        .filter((key) => {
+        if (!key || seen.has(key))
+            return false;
+        seen.add(key);
+        return true;
+    });
+}
+function getGeminiApiKeyPool(websiteKey) {
+    return uniqueKeys([
+        websiteKey,
+        process.env.GEMINI_API_KEY_1,
+        process.env.GEMINI_API_KEY_2,
+        process.env.GEMINI_API_KEY_3,
+        exports.CONFIG.geminiApiKey,
+    ]);
+}
 exports.PDF_NOTES_SYSTEM_PROMPT = `You create Hindi competitive-exam revision notes from one supplied PDF source.
 
 The source is the only factual authority. Never use general knowledge, memory, or likely-looking corrections.

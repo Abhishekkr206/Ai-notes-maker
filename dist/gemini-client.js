@@ -4,12 +4,13 @@ exports.GeminiClient = void 0;
 const genai_1 = require("@google/genai");
 const config_1 = require("./config");
 class GeminiClient {
-    ai;
-    constructor() {
-        if (!config_1.CONFIG.geminiApiKey) {
+    apiKeys;
+    failedKeyIndexes = new Set();
+    constructor(apiKeys) {
+        this.apiKeys = apiKeys?.length ? [...apiKeys] : (0, config_1.getGeminiApiKeyPool)();
+        if (this.apiKeys.length === 0) {
             console.warn('WARNING: GEMINI_API_KEY is not set in environment variables.');
         }
-        this.ai = new genai_1.GoogleGenAI({ apiKey: config_1.CONFIG.geminiApiKey });
     }
     async generateNotesForPdf(pdfText, pageRangeLabel) {
         const promptPayload = `नीचे दिया गया पाठ पीडीएफ का मुख्य स्रोत है।
@@ -82,21 +83,43 @@ ${sourceText}
 ${draft}`;
     }
     async requestModel(systemInstruction, contents, sourceText) {
-        const response = await this.ai.models.generateContent({
-            model: config_1.CONFIG.modelName,
-            contents,
-            config: {
-                systemInstruction,
-                temperature: 0,
-                candidateCount: 1,
-                maxOutputTokens: this.getOutputTokenBudget(sourceText),
-            },
-        });
-        const text = response.text || '';
-        if (!text.trim()) {
-            throw new Error('AI returned an empty notes response.');
+        if (this.apiKeys.length === 0) {
+            throw new Error('No Gemini API keys are configured.');
         }
-        return text;
+        let lastError = 'unknown API error';
+        for (let keyIndex = 0; keyIndex < this.apiKeys.length; keyIndex += 1) {
+            if (this.failedKeyIndexes.has(keyIndex))
+                continue;
+            console.log(`Trying Gemini API key ${keyIndex + 1}/${this.apiKeys.length}.`);
+            try {
+                const ai = new genai_1.GoogleGenAI({ apiKey: this.apiKeys[keyIndex] });
+                const response = await ai.models.generateContent({
+                    model: config_1.CONFIG.modelName,
+                    contents,
+                    config: {
+                        systemInstruction,
+                        temperature: 0,
+                        candidateCount: 1,
+                        maxOutputTokens: this.getOutputTokenBudget(sourceText),
+                    },
+                });
+                const text = response.text || '';
+                if (!text.trim()) {
+                    throw new Error('AI returned an empty notes response.');
+                }
+                console.log(`Gemini API key ${keyIndex + 1}/${this.apiKeys.length} succeeded.`);
+                return text;
+            }
+            catch (error) {
+                this.failedKeyIndexes.add(keyIndex);
+                lastError = this.redactKeyValues(error?.message || String(error));
+                console.warn(`Gemini API key ${keyIndex + 1}/${this.apiKeys.length} failed; trying the next configured key.`);
+            }
+        }
+        throw new Error(`All configured Gemini API keys failed. Last error: ${lastError}`);
+    }
+    redactKeyValues(message) {
+        return this.apiKeys.reduce((redacted, key) => redacted.split(key).join('[redacted]'), message);
     }
     getOutputTokenBudget(sourceText) {
         // A source-aware ceiling discourages article-sized answers while leaving

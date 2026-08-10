@@ -23,6 +23,27 @@ export const CONFIG: PipelineConfig = {
   maxOutputTokens: parseInt(process.env.MAX_OUTPUT_TOKENS || '32768', 10),
 };
 
+function uniqueKeys(keys: Array<string | undefined | null>): string[] {
+  const seen = new Set<string>();
+  return keys
+    .map((key) => String(key || '').trim())
+    .filter((key) => {
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+}
+
+export function getGeminiApiKeyPool(websiteKey?: string): string[] {
+  return uniqueKeys([
+    websiteKey,
+    process.env.GEMINI_API_KEY_1,
+    process.env.GEMINI_API_KEY_2,
+    process.env.GEMINI_API_KEY_3,
+    CONFIG.geminiApiKey,
+  ]);
+}
+
 export const PDF_NOTES_SYSTEM_PROMPT = `You create Hindi competitive-exam revision notes from one supplied PDF source.
 
 The source is the only factual authority. Never use general knowledge, memory, or likely-looking corrections.

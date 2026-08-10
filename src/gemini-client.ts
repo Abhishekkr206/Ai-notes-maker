@@ -10,16 +10,18 @@ import {
   PDF_NOTES_AMBIGUITY_SAFETY,
   PDF_NOTES_COMPACTNESS,
   normalizeArabicNumerals,
+  getGeminiApiKeyPool,
 } from './config';
 
 export class GeminiClient {
-  private ai: GoogleGenAI;
+  private readonly apiKeys: string[];
+  private readonly failedKeyIndexes = new Set<number>();
 
-  constructor() {
-    if (!CONFIG.geminiApiKey) {
+  constructor(apiKeys?: string[]) {
+    this.apiKeys = apiKeys?.length ? [...apiKeys] : getGeminiApiKeyPool();
+    if (this.apiKeys.length === 0) {
       console.warn('WARNING: GEMINI_API_KEY is not set in environment variables.');
     }
-    this.ai = new GoogleGenAI({ apiKey: CONFIG.geminiApiKey });
   }
 
   public async generateNotesForPdf(pdfText: string, pageRangeLabel: string): Promise<string> {
@@ -108,23 +110,51 @@ ${draft}`;
   }
 
   private async requestModel(systemInstruction: string, contents: string, sourceText: string): Promise<string> {
-    const response = await this.ai.models.generateContent({
-      model: CONFIG.modelName,
-      contents,
-      config: {
-        systemInstruction,
-        temperature: 0,
-        candidateCount: 1,
-        maxOutputTokens: this.getOutputTokenBudget(sourceText),
-      } as any,
-    });
-    const text = response.text || '';
-    if (!text.trim()) {
-      throw new Error('AI returned an empty notes response.');
+    if (this.apiKeys.length === 0) {
+      throw new Error('No Gemini API keys are configured.');
     }
-    return text;
+
+    let lastError = 'unknown API error';
+    for (let keyIndex = 0; keyIndex < this.apiKeys.length; keyIndex += 1) {
+      if (this.failedKeyIndexes.has(keyIndex)) continue;
+
+      console.log(`Trying Gemini API key ${keyIndex + 1}/${this.apiKeys.length}.`);
+      try {
+        const ai = new GoogleGenAI({ apiKey: this.apiKeys[keyIndex] });
+        const response = await ai.models.generateContent({
+          model: CONFIG.modelName,
+          contents,
+          config: {
+            systemInstruction,
+            temperature: 0,
+            candidateCount: 1,
+            maxOutputTokens: this.getOutputTokenBudget(sourceText),
+          } as any,
+        });
+        const text = response.text || '';
+        if (!text.trim()) {
+          throw new Error('AI returned an empty notes response.');
+        }
+        console.log(`Gemini API key ${keyIndex + 1}/${this.apiKeys.length} succeeded.`);
+        return text;
+      } catch (error: any) {
+        this.failedKeyIndexes.add(keyIndex);
+        lastError = this.redactKeyValues(error?.message || String(error));
+        console.warn(
+          `Gemini API key ${keyIndex + 1}/${this.apiKeys.length} failed; trying the next configured key.`,
+        );
+      }
+    }
+
+    throw new Error(`All configured Gemini API keys failed. Last error: ${lastError}`);
   }
 
+  private redactKeyValues(message: string): string {
+    return this.apiKeys.reduce(
+      (redacted, key) => redacted.split(key).join('[redacted]'),
+      message,
+    );
+  }
   private getOutputTokenBudget(sourceText: string): number {
     // A source-aware ceiling discourages article-sized answers while leaving
     // enough room for fact-dense 20-40 page PDFs. It is a ceiling, not a fixed

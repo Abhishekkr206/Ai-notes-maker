@@ -83,13 +83,11 @@ app.post('/api/transcode', (req, res, next) => {
         return;
     }
     const userApiKey = req.body.apiKey;
-    if (userApiKey) {
-        config_1.CONFIG.geminiApiKey = userApiKey;
-    }
     if (req.body.modelName) {
         config_1.CONFIG.modelName = req.body.modelName;
     }
-    if (!config_1.CONFIG.geminiApiKey) {
+    const apiKeyPool = (0, config_1.getGeminiApiKeyPool)(typeof userApiKey === 'string' ? userApiKey : undefined);
+    if (apiKeyPool.length === 0) {
         res.status(400).json({ error: 'GEMINI_API_KEY is missing. Please set it in .env or provide it in the form.' });
         return;
     }
@@ -114,9 +112,10 @@ app.post('/api/transcode', (req, res, next) => {
         try {
             broadcastLog('Starting Humanities Textbook Transcoder Pipeline...');
             broadcastLog(`Selected AI Model: ${config_1.CONFIG.modelName}`);
+            broadcastLog(`Configured Gemini API fallback keys: ${apiKeyPool.length}.`);
             broadcastLog(`Uploading ${uploadedFiles.length} PDF file(s) for processing.`);
             const pdfExtractor = new pdf_extractor_1.PdfExtractor();
-            const geminiClient = new gemini_client_1.GeminiClient();
+            const geminiClient = new gemini_client_1.GeminiClient(apiKeyPool);
             const renderer = new renderer_1.StudyGuideRenderer();
             const outputFiles = [];
             const timingResults = [];
