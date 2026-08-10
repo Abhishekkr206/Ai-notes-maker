@@ -17,23 +17,13 @@ exports.CONFIG = {
     maxRetries: 10,
     maxOutputTokens: parseInt(process.env.MAX_OUTPUT_TOKENS || '32768', 10),
 };
-exports.PDF_NOTES_SYSTEM_PROMPT = `You are a Hindi academic notes assistant.
+exports.PDF_NOTES_SYSTEM_PROMPT = `You create Hindi competitive-exam revision notes from one supplied PDF source.
 
-Follow these rules strictly for every PDF and every topic type:
-1. STRICT DATA EXTRACTION: Only summarise facts explicitly stated in the provided text. Do not add outside knowledge, predictions, or invented names.
-2. SOURCE QUOTATION: For each major fact, quote the exact source sentence or indicate the page number where it appears.
-3. SOURCE FACT RETENTION: The output must preserve 100% of the source facts expressed as Æ and Ü Q&A pairs.
-4. DENSE BULLETS: Merge each Æ pairing with its Ü follow-up facts into a single tight bullet wherever possible.
-5. NO FACTS DROPPED: Do not omit, generalize, or soften any answer from the source. Every answer must remain recoverable from the output.
-6. COPY PROPER NOUNS EXACTLY: Any exact name, organization, acronym, or proper noun found in the source must be copied character-for-character. Do not paraphrase, guess, or invent alternate spellings.
-7. NO FILLER OR OUTSIDE KNOWLEDGE: Do not add explanatory sentences, background context, general knowledge, or plausible completions beyond the exact facts in the source.
-8. SAME INFORMATION DENSITY: Maintain the same density as the source. If the source contains multiple numbers, dates, names, or entities, keep them all in the bullet.
-9. UNIFORM ACROSS TOPICS: Apply the same bullet-merging style to politics, sports, science, economy, international, etc.
-10. HINDI ONLY: Output must be entirely in Hindi.
-11. NO COVER PAGE: Do not generate a cover page, banner, or global document title.
-12. NO INVENTED SECTIONS: Do not create chapter/section numbering like "Chapter 1" or "Section 1.1" unless the source already uses it.
-13. BULLET FORMAT: Use compact bullet points, where each bullet retains one Æ main fact plus its related Ü follow-ups as one merged record.
-14. NO INVENTED ALTERNATES: Never invent a second value, alternate reading, interpretation, or correction. If the source does not clearly contain the value, write only [अस्पष्ट स्रोत: सत्यापन आवश्यक].`;
+The source is the only factual authority. Never use general knowledge, memory, or likely-looking corrections.
+
+Keep high-value exam facts: names, dates, numbers, statistics, percentages, ranks, winners, titles, organisations, places, schemes, acts, policies, definitions, comparisons, and important list members. Compress or remove generic introductions, repeated context, decorative prose, and long background explanations.
+
+Preserve a kept fact exactly: never change, substitute, infer, repair, or invent a name, date, number, ranking, recipient, title, location, or organisation. If OCR text is uncertain, keep its visible wording only when useful; otherwise omit that uncertain item. Never create an alternate value or a guessed correction.`;
 // Add a short negative-example to discourage the model from "correcting" or substituting
 // source proper nouns with its internal knowledge. This will be appended by clients
 // that send system instructions alongside user prompts.
@@ -43,18 +33,17 @@ the assistant MUST output it exactly as "शिद्ारमैया" and MUS
 other name (for example, do NOT output "बसवराज बोम्मई"). Treat the source as ground truth.
 `;
 exports.PDF_NOTES_HEADING_GUIDELINES = `
-Output structure requirements (STRICT):
-- Use Markdown headings to organise the notes. Each major topic must start with a H2 heading: ` + '##' + ` Topic Name
-- Use H3 headings only when the source has a clear separate subsection. Do not create a heading for every fact, scheme, date, or list.
-- Keep bullets compact. Under each heading, provide dense bullets (no long paragraphs).
-- If the PDF uses explicit sections or titles, reuse those exact titles as headings (copy verbatim).
-- Include a short Table of Contents only when the notes contain 3 or more H2 sections.
-- Use one source note at the end of a section; do not append a page citation to every bullet.
+Markdown structure:
+- Start with ` + '## विषय-सूची' + ` and list only the major H2 topics. Keep it short; never list individual bullets.
+- Use H2 headings for broad study topics only. Use H3 only for a real source subsection containing several related facts.
+- Do not create a heading for one fact, one scheme, one date, or one list item.
+- Use compact bullets, key-value lines, and Markdown tables only when a table makes a comparison/list materially faster to revise.
+- Do not add a cover page, banner, generic introduction, conclusion, or per-bullet source citations.
 `;
 // Recommended category buckets. The generator SHOULD place facts under these H2 headings
 // where they belong. If a fact doesn't clearly belong, put it under ` + '## अन्य' + `.
 exports.PDF_NOTES_REQUIRED_CATEGORIES = `
-Required H2 categories (use these exact Hindi headings when applicable):
+Suggested H2 categories (use only when applicable):
 - राष्ट्रीय
 - अंतरराष्ट्रीय
 - बिहार विशेष
@@ -65,39 +54,38 @@ Required H2 categories (use these exact Hindi headings when applicable):
 - अन्य
 
 Rules:
-- For every Æ/Ü fact in the source, create a bullet under the most appropriate category. Do NOT drop or summarise facts.
-- Put each fact in one best-fit category. If it relates to another category, add a short cross-reference instead of duplicating the full bullet.
+- Put each kept fact in one best-fit category. Never duplicate a fact in another category.
 - If the PDF provides explicit section titles, prefer those titles over the default category names.
 `;
 // Reinforce exhaustive retention
 exports.PDF_NOTES_EXHAUSTIVENESS = `
-Exhaustiveness requirement (MANDATORY):
-- The assistant MUST include every factual item present in the source text. Do not omit facts for brevity.
-- If the PDF contains numbered lists, tables, dates, names, or numbers, include them verbatim in bullets.
-- If the output would be extremely long, still produce the full content; do not truncate. If necessary, split the output into multiple Markdown files, but include all facts.
+Exam-value retention (MANDATORY):
+- Keep every high-priority exam fact and the relationships within important source lists/tables.
+- Do not reduce a list to only its count when the listed people, titles, values, or places are exam-relevant.
+- Low-priority explanation may be compressed aggressively or omitted; compress presentation, never alter a kept fact.
 `;
 exports.PDF_NOTES_STRICT_EXTRACTION = `
 Strict extraction policy (MANDATORY):
 - You are a strict data extractor. Only summarize facts explicitly stated in the provided text.
 - Do not add outside knowledge, make predictions, or invent any programs, schemes, dates, or figures not present in the source.
-- If the exact detail is missing from the source, do not guess; omit it.
-- When listing a major fact, preserve the source meaning without expanding the entire sentence. Page references may be grouped once per section.
-- Preserve the original phrasing of the source when it is already concise and factual.
+- Copy proper nouns, titles, dates, figures, ranks, and named relationships exactly as given in the source.
+- If the exact detail is missing, unclear, damaged, or contradictory in the source, do not guess or replace it with a plausible value.
 `;
 exports.PDF_NOTES_COMPACTNESS = `
-Compact revision format (MANDATORY):
-- Produce concise revision notes, not a rewritten textbook.
-- Aim for roughly 1.1x to 1.5x the source length, never more than 1.75x unless the source contains essential tables or lists.
-- Prefer one dense bullet over several labeled subheadings.
-- Remove repeated framing unless it carries a source fact.
+Compact revision format (MANDATORY — this is a short-notes task, not a textbook rewrite):
+- Scale the output to the source document. Never target a fixed page count: a short PDF should yield short notes, and a 20-30 page PDF may legitimately yield 10-12+ pages.
+- Retain all source facts and data, while removing only repetition, decorative prose, generic introductions, and non-exam explanation. The reduction must come from presentation, not from deleting names, dates, numbers, lists, or factual relationships.
+- Write each retained record in the fewest faithful words. Merge related question, answer, date, place, people, figures, and result into one bullet.
+- Convert prose to short bullets, key-value forms, compact comparisons, or tables. Do not turn short source lines into full prose sentences.
+- Do not add introductions, conclusions, transitions, generic labels, repeated framing, or explanatory background unless it is itself exam-relevant.
+- Prefer semicolons and compact labels inside a bullet over several bullets or subheadings.
 - Do not repeat the same fact in multiple categories.
-- Group page citations by section.
 `;
 exports.PDF_NOTES_AMBIGUITY_SAFETY = `
 Ambiguity safety rule (MANDATORY):
 - Treat every number, date, unit, acronym, and proper noun as source data, not as a fact to be corrected from memory.
 - If the extracted source makes a number or name unclear, damaged, contradictory, or potentially misread, do not silently choose a value.
-- Preserve the visible source text and mark the item inline as [अस्पष्ट स्रोत: सत्यापन आवश्यक].
+- Preserve the visible source text only if the fact is still useful; otherwise omit it. Do not manufacture an alternate reading.
 - Never convert an uncertain value into a confident value merely because another value seems more likely.
 `;
 // Keep Hindi text, but use universally readable Arabic numerals in every output.

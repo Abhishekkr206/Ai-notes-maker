@@ -14,11 +14,7 @@ export class StudyGuideRenderer {
 
     console.log(`\n📄 Rendering PDF for ${path.basename(outputPdfPath)}...`);
 
-    const sanitizedMarkdown = normalizeArabicNumerals(markdown.trim());
-    const heading = `# ${pageRangeLabel}\n\n`;
-    const finalMarkdown = sanitizedMarkdown.startsWith(`# ${pageRangeLabel}`)
-      ? sanitizedMarkdown
-      : `${heading}${sanitizedMarkdown}`;
+    const finalMarkdown = normalizeArabicNumerals(markdown.trim());
 
     const outputMarkdownPath = path.join(CONFIG.outputDir, `${path.basename(outputPdfPath, '.pdf')}.md`);
     fs.writeFileSync(outputMarkdownPath, finalMarkdown, 'utf-8');
@@ -51,10 +47,10 @@ export class StudyGuideRenderer {
         path: outputPdfPath,
         format: 'A4',
         margin: {
-          top: '20mm',
-          right: '18mm',
-          bottom: '20mm',
-          left: '18mm',
+          top: '12mm',
+          right: '13mm',
+          bottom: '12mm',
+          left: '13mm',
         },
         printBackground: true,
       });
@@ -83,19 +79,19 @@ export class StudyGuideRenderer {
         font-family: 'Noto Sans Devanagari', sans-serif;
         color: #111827;
         background: #ffffff;
-        font-size: 11pt;
-        line-height: 1.7;
+        font-size: 10.5pt;
+        line-height: 1.42;
       }
 
       body {
-        padding: 24px 28px;
+        padding: 0;
       }
 
       h1, h2, h3, h4, h5, h6 {
         font-family: 'Noto Sans Devanagari', sans-serif;
         color: #111827;
-        margin-top: 1.4em;
-        margin-bottom: 0.45em;
+        margin-top: 1em;
+        margin-bottom: 0.3em;
         line-height: 1.25;
         page-break-after: avoid;
       }
@@ -103,17 +99,17 @@ export class StudyGuideRenderer {
       p, li {
         font-family: 'Noto Sans Devanagari', sans-serif;
         color: #1f2937;
-        margin: 0.5em 0;
+        margin: 0.2em 0;
       }
 
       ul, ol {
-        margin: 0.6em 0 0.6em 1.2em;
+        margin: 0.25em 0 0.35em 1.1em;
       }
 
       table {
         border-collapse: collapse;
         width: 100%;
-        margin: 0.8em 0;
+        margin: 0.45em 0;
       }
 
       table, th, td {
@@ -121,7 +117,7 @@ export class StudyGuideRenderer {
       }
 
       th, td {
-        padding: 0.55em 0.75em;
+        padding: 0.3em 0.45em;
         text-align: left;
       }
 
@@ -136,21 +132,21 @@ export class StudyGuideRenderer {
       }
 
       h1 {
-        font-size: 18pt;
+        font-size: 15pt;
         border-bottom: 2px solid #0f172a;
-        padding-bottom: 6px;
-        margin-top: 2em;
+        padding-bottom: 3px;
+        margin-top: 0;
       }
 
       h2 {
-        font-size: 14pt;
+        font-size: 13pt;
         color: #1e293b;
         border-bottom: 1px solid #cbd5e1;
-        padding-bottom: 4px;
+        padding-bottom: 2px;
       }
 
       h3 {
-        font-size: 12pt;
+        font-size: 11.5pt;
         color: #334155;
       }
 
@@ -161,8 +157,8 @@ export class StudyGuideRenderer {
       }
 
       blockquote {
-        margin: 1.2em 0;
-        padding: 0.8em 1.2em;
+        margin: 0.5em 0;
+        padding: 0.4em 0.7em;
         background-color: #f8fafc;
         border-left: 4px solid #0f172a;
         color: #334155;
@@ -176,16 +172,16 @@ export class StudyGuideRenderer {
 
       ul, ol {
         margin-top: 0;
-        margin-bottom: 1em;
-        padding-left: 1.4em;
+        margin-bottom: 0.4em;
+        padding-left: 1.2em;
       }
 
       li {
-        margin-bottom: 0.35em;
+        margin-bottom: 0.15em;
       }
 
       th, td {
-        padding: 8px 12px;
+        padding: 4px 6px;
         border: 1px solid #cbd5e1;
         text-align: left;
       }
@@ -204,7 +200,7 @@ export class StudyGuideRenderer {
         border: 0;
         height: 1px;
         background: #cbd5e1;
-        margin: 2em 0;
+        margin: 0.8em 0;
       }
     `;
   }
