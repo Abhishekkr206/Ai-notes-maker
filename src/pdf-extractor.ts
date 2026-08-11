@@ -20,22 +20,39 @@ moduleLoader._load = function (request: string, parent: any, isMain: boolean) {
 };
 const pdfjs = require('pdfjs-dist/legacy/build/pdf.js') as any;
 
+interface LayoutItem {
+  str: string;
+  x: number;
+  y: number;
+  width?: number;
+  height?: number;
+}
+
+interface LayoutCell {
+  text: string;
+  x: number;
+}
+
+interface LayoutRow {
+  y: number;
+  cells: LayoutCell[];
+}
+
 export class PdfExtractor {
   public async extractNativeNumericReferences(pdfPath: string): Promise<string[]> {
     const dataBuffer = fs.readFileSync(pdfPath);
     const pageTexts: string[] = [];
     await pdfParse(dataBuffer, {
       pagerender: async (pageData: any): Promise<string> => {
-        const textContent = await pageData.getTextContent();
-        const items = textContent.items
-          .map((item: any) => ({ str: item.str, x: item.transform[4], y: item.transform[5] }))
-          .sort((a: any, b: any) => Math.abs(b.y - a.y) > 2 ? b.y - a.y : a.x - b.x);
-        let lastY: number | undefined;
-        let pageText = '';
-        for (const item of items) {
-          pageText += lastY === undefined || Math.abs(lastY - item.y) <= 2 ? item.str : '\n' + item.str;
-          lastY = item.y;
-        }
+      const textContent = await pageData.getTextContent();
+      const items = textContent.items.map((item: any) => ({
+        str: String(item.str || ''),
+        x: Number(item.transform?.[4] || 0),
+        y: Number(item.transform?.[5] || 0),
+        width: Number(item.width || 0),
+        height: Number(item.height || 0),
+      }));
+      const pageText = this.buildLayoutAwarePageText(items, 18, 2.5);
         pageTexts.push(pageText.trim());
         return pageText.trim();
       },
@@ -60,30 +77,14 @@ export class PdfExtractor {
       const viewport = pageData.getViewport({ scale: 1 });
       pageDimensions.push({ width: viewport.width, height: viewport.height });
       const textContent = await pageData.getTextContent();
-      const items = textContent.items
-        .map((item: any) => ({
-          str: item.str,
-          x: item.transform[4],
-          y: item.transform[5],
-        }))
-        .sort((a: any, b: any) => {
-          if (Math.abs(b.y - a.y) > 2) {
-            return b.y - a.y;
-          }
-          return a.x - b.x;
-        });
-
-      let lastY: number | undefined;
-      let pageText = '';
-
-      for (const item of items) {
-        if (lastY === undefined || Math.abs(lastY - item.y) <= 2) {
-          pageText += item.str;
-        } else {
-          pageText += '\n' + item.str;
-        }
-        lastY = item.y;
-      }
+      const items = textContent.items.map((item: any) => ({
+        str: String(item.str || ''),
+        x: Number(item.transform?.[4] || 0),
+        y: Number(item.transform?.[5] || 0),
+        width: Number(item.width || 0),
+        height: Number(item.height || 0),
+      }));
+      const pageText = this.buildLayoutAwarePageText(items, 18, 2.5);
 
       const pageTextTrimmed = pageText.trim();
       pagesText.push(pageTextTrimmed);
@@ -141,6 +142,99 @@ export class PdfExtractor {
         .filter((line) => splitAfterMark.test(line) || splitBeforeMark.test(line)).length;
       return suspiciousLines >= 2;
     });
+  }
+
+  /**
+   * Converts positioned PDF/OCR words into plain lines, while marking only
+   * repeated multi-column rows as tables. This does not depend on visible
+   * borders, so borderless tables can survive extraction too.
+   */
+  private buildLayoutAwarePageText(items: LayoutItem[], columnGap: number, rowTolerance: number): string {
+    const rows = this.groupLayoutRows(items, columnGap, rowTolerance);
+    const tableRanges = this.findTableRanges(rows, columnGap);
+    const tableStarts = new Map<number, number>();
+    const tableEnds = new Set<number>();
+    for (const range of tableRanges) {
+      tableStarts.set(range.start, range.end);
+      tableEnds.add(range.end);
+    }
+
+    const lines: string[] = [];
+    for (let index = 0; index < rows.length; index += 1) {
+      const tableEnd = tableStarts.get(index);
+      if (tableEnd !== undefined) lines.push('[TABLE START]');
+
+      if (tableEnd !== undefined || tableRanges.some((range) => index >= range.start && index <= range.end)) {
+        const cells = rows[index].cells.map((cell) => cell.text).filter(Boolean);
+        lines.push(`[TABLE ROW] ${cells.join(' || ')}`);
+        if (tableEnds.has(index)) lines.push('[TABLE END]');
+      } else {
+        const line = rows[index].cells.map((cell) => cell.text).filter(Boolean).join(' ').trim();
+        if (line) lines.push(line);
+      }
+    }
+    return lines.join('\n');
+  }
+
+  private groupLayoutRows(items: LayoutItem[], columnGap: number, rowTolerance: number): LayoutRow[] {
+    const sortedItems = items
+      .filter((item) => item.str.trim())
+      .sort((a, b) => Math.abs(b.y - a.y) > rowTolerance ? b.y - a.y : a.x - b.x);
+    const rows: LayoutItem[][] = [];
+
+    for (const item of sortedItems) {
+      const row = rows[rows.length - 1];
+      if (!row || Math.abs(row[0].y - item.y) > rowTolerance) {
+        rows.push([item]);
+      } else {
+        row.push(item);
+      }
+    }
+
+    return rows.map((row) => {
+      const cells: LayoutCell[] = [];
+      const sortedRow = row.sort((a, b) => a.x - b.x);
+      for (const item of sortedRow) {
+        const previous = cells[cells.length - 1];
+        const previousRight = previous ? previous.x + previous.text.length * 4 : 0;
+        const gap = previous ? item.x - previousRight : Number.POSITIVE_INFINITY;
+        if (previous && gap <= columnGap) {
+          previous.text += item.str;
+        } else {
+          cells.push({ text: item.str, x: item.x });
+        }
+      }
+      return { y: row[0]?.y || 0, cells };
+    });
+  }
+
+  private findTableRanges(rows: LayoutRow[], columnGap: number): Array<{ start: number; end: number }> {
+    const ranges: Array<{ start: number; end: number }> = [];
+    let index = 0;
+    while (index < rows.length) {
+      if (rows[index].cells.length < 2) {
+        index += 1;
+        continue;
+      }
+      const start = index;
+      while (index + 1 < rows.length && rows[index + 1].cells.length >= 2) index += 1;
+      const end = index;
+      if (end - start + 1 >= 2 && this.hasRepeatedColumnAnchors(rows.slice(start, end + 1), columnGap)) {
+        ranges.push({ start, end });
+      }
+      index += 1;
+    }
+    return ranges;
+  }
+
+  private hasRepeatedColumnAnchors(rows: LayoutRow[], columnGap: number): boolean {
+    const requiredRows = Math.max(2, Math.ceil(rows.length / 2));
+    const anchorCounts = new Map<number, number>();
+    for (const row of rows) {
+      const anchors = new Set(row.cells.map((cell) => Math.round(cell.x / Math.max(8, columnGap))));
+      for (const anchor of anchors) anchorCounts.set(anchor, (anchorCounts.get(anchor) || 0) + 1);
+    }
+    return [...anchorCounts.values()].filter((count) => count >= requiredRows).length >= 2;
   }
 
   private async extractPagesWithNodeOcr(pdfPath: string, pageCount: number): Promise<string[]> {
@@ -262,6 +356,11 @@ export class PdfExtractor {
         } finally {
           releaseNumeric?.();
         }
+        const ocrTableLayout = this.buildOcrTableLayout(bestResult?.data?.words);
+        if (ocrTableLayout) {
+          correctedText += `\n\n${ocrTableLayout}`;
+          console.log('OCR table layout preserved on page ' + pageNumber + '.');
+        }
         bestResult.data.text = correctedText;
         const confidence = Number(bestResult.data.confidence);
         if (Number.isFinite(confidence) && confidence < 45) {
@@ -380,6 +479,28 @@ export class PdfExtractor {
       console.log('Numeric OCR corrections applied: ' + corrections.length + '.');
     }
     return text;
+  }
+
+  private buildOcrTableLayout(words: any[]): string {
+    if (!Array.isArray(words) || words.length === 0) return '';
+    const items: LayoutItem[] = words
+      .map((word: any) => {
+        const box = word?.bbox || {};
+        const x = Number(box.x0 ?? box.left ?? 0);
+        const y0 = Number(box.y0 ?? box.top ?? 0);
+        const y1 = Number(box.y1 ?? (box.top || 0) + (box.height || 0));
+        return {
+          str: String(word?.text || ''),
+          x,
+          // OCR coordinates grow downward; negate y for the PDF-style row sorter.
+          y: -((y0 + y1) / 2),
+          width: Math.max(0, Number(box.x1 ?? x + (box.width || 0)) - x),
+          height: Math.max(0, y1 - y0),
+        };
+      })
+      .filter((item) => item.str.trim());
+    const layout = this.buildLayoutAwarePageText(items, 45, 12);
+    return layout.includes('[TABLE START]') ? `[OCR TABLE LAYOUT]\n${layout}` : '';
   }
 
   private async extractPagesWithOcr(

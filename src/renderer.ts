@@ -20,7 +20,7 @@ export class StudyGuideRenderer {
     fs.writeFileSync(outputMarkdownPath, finalMarkdown, 'utf-8');
     console.log(`📝 Saved Markdown notes: ${outputMarkdownPath}`);
 
-    const bodyHtml = (await marked.parse(finalMarkdown)) as string;
+    const bodyHtml = (await marked.parse(finalMarkdown, { gfm: true, breaks: false })) as string;
     const fullHtml = `<html lang="hi"><head><meta charset="utf-8"><style>${this.getCss()}</style></head><body>${bodyHtml}</body></html>`;
 
     console.log('🌐 Launching Puppeteer headless browser for PDF rendering...');
@@ -109,7 +109,10 @@ export class StudyGuideRenderer {
       table {
         border-collapse: collapse;
         width: 100%;
+        max-width: 100%;
         margin: 0.45em 0;
+        table-layout: auto;
+        font-size: 0.94em;
       }
 
       table, th, td {
@@ -119,6 +122,19 @@ export class StudyGuideRenderer {
       th, td {
         padding: 0.3em 0.45em;
         text-align: left;
+        vertical-align: top;
+        overflow-wrap: anywhere;
+        word-break: normal;
+        min-width: 0;
+      }
+
+      thead {
+        display: table-header-group;
+      }
+
+      tr {
+        page-break-inside: avoid;
+        break-inside: avoid;
       }
 
       pre {

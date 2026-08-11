@@ -21,7 +21,7 @@ class StudyGuideRenderer {
         const outputMarkdownPath = path_1.default.join(config_1.CONFIG.outputDir, `${path_1.default.basename(outputPdfPath, '.pdf')}.md`);
         fs_1.default.writeFileSync(outputMarkdownPath, finalMarkdown, 'utf-8');
         console.log(`📝 Saved Markdown notes: ${outputMarkdownPath}`);
-        const bodyHtml = (await marked_1.marked.parse(finalMarkdown));
+        const bodyHtml = (await marked_1.marked.parse(finalMarkdown, { gfm: true, breaks: false }));
         const fullHtml = `<html lang="hi"><head><meta charset="utf-8"><style>${this.getCss()}</style></head><body>${bodyHtml}</body></html>`;
         console.log('🌐 Launching Puppeteer headless browser for PDF rendering...');
         const profileDir = fs_1.default.mkdtempSync(path_1.default.join(os_1.default.tmpdir(), 'pdf-notes-chrome-'));
@@ -112,7 +112,10 @@ class StudyGuideRenderer {
       table {
         border-collapse: collapse;
         width: 100%;
+        max-width: 100%;
         margin: 0.45em 0;
+        table-layout: auto;
+        font-size: 0.94em;
       }
 
       table, th, td {
@@ -122,6 +125,19 @@ class StudyGuideRenderer {
       th, td {
         padding: 0.3em 0.45em;
         text-align: left;
+        vertical-align: top;
+        overflow-wrap: anywhere;
+        word-break: normal;
+        min-width: 0;
+      }
+
+      thead {
+        display: table-header-group;
+      }
+
+      tr {
+        page-break-inside: avoid;
+        break-inside: avoid;
       }
 
       pre {

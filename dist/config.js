@@ -16,7 +16,7 @@ exports.CONFIG = {
     throttleMs: 5000,
     backoff429Ms: 36000,
     maxRetries: 10,
-    maxOutputTokens: parseInt(process.env.MAX_OUTPUT_TOKENS || '32768', 10),
+    maxOutputTokens: parseInt(process.env.MAX_OUTPUT_TOKENS || '65536', 10),
 };
 function uniqueKeys(keys) {
     const seen = new Set();
@@ -58,7 +58,9 @@ Markdown structure:
 - Start with ` + '## विषय-सूची' + ` and list only the major H2 topics. Keep it short; never list individual bullets.
 - Use H2 headings for broad study topics only. Use H3 only for a real source subsection containing several related facts.
 - Do not create a heading for one fact, one scheme, one date, or one list item.
-- Use compact bullets, key-value lines, and Markdown tables only when a table makes a comparison/list materially faster to revise.
+- Preserve every source table marked with '[TABLE START]'/'[TABLE END]'; do not turn a table into a summary that loses rows, columns, or cell relationships.
+- Use a Markdown table when the detected columns are readable. For a very wide table, use compact key-value rows while preserving every original cell and row relationship.
+- Never copy '[TABLE START]', '[TABLE ROW]', '[TABLE END]', or '[OCR TABLE LAYOUT]' markers into the final notes.
 - Do not add a cover page, banner, generic introduction, conclusion, or per-bullet source citations.
 `;
 // Recommended category buckets. The generator SHOULD place facts under these H2 headings
@@ -82,6 +84,7 @@ Rules:
 exports.PDF_NOTES_EXHAUSTIVENESS = `
 Exam-value retention (MANDATORY):
 - Keep every high-priority exam fact and the relationships within important source lists/tables.
+- Treat every marked table row and cell as factual source data; preserve all meaningful rows, names, numbers, and relationships.
 - Do not reduce a list to only its count when the listed people, titles, values, or places are exam-relevant.
 - Low-priority explanation may be compressed aggressively or omitted; compress presentation, never alter a kept fact.
 `;
@@ -90,6 +93,7 @@ Strict extraction policy (MANDATORY):
 - You are a strict data extractor. Only summarize facts explicitly stated in the provided text.
 - Do not add outside knowledge, make predictions, or invent any programs, schemes, dates, or figures not present in the source.
 - Copy proper nouns, titles, dates, figures, ranks, and named relationships exactly as given in the source.
+- When table markers are present, preserve their row/cell structure in Markdown or compact key-value form; do not merge unrelated cells.
 - If the exact detail is missing, unclear, damaged, or contradictory in the source, do not guess or replace it with a plausible value.
 `;
 exports.PDF_NOTES_COMPACTNESS = `

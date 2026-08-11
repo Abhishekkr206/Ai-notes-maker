@@ -47,21 +47,25 @@ ${pdfText}
 - fixed page target न बनाएं; document की length के अनुपात में output रखें।
 - हर तथ्य को सबसे छोटे faithful bullet में लिखें। संबंधित आंकड़े, तारीख, नाम और परिणाम को एक ही bullet में जोड़ें।
 - छोटे source points को full prose में expand न करें।
+- स्रोत में '[TABLE START]' और '[TABLE END]' के बीच की हर row/cell रखें; columns और उनके संबंध न मिलाएं। readable हो तो Markdown table बनाएं, बहुत wide हो तो compact key-value format अपनाएं, लेकिन कोई cell/fact न हटाएं।
+- '[TABLE START]', '[TABLE ROW]', '[TABLE END]', और '[OCR TABLE LAYOUT]' जैसे extraction markers को अंतिम notes में न लिखें।
 - व्याख्यात्मक भाषा हिंदी रखें, लेकिन source में English proper nouns, book/work titles, acronyms, और official names हों तो उन्हें source की original spelling में ही रखें।
 - भाषा हिंदी रहे, लेकिन सभी अंक केवल अंग्रेज़ी/Arabic digits 0-9 में लिखें। उदाहरण: 2026, 100, ₹15,000। देवनागरी अंक ०-९ का उपयोग बिल्कुल न करें।`;
 
     console.log('Generating compact, source-grounded notes draft...');
-    const draft = normalizeArabicNumerals(await this.executeWithBackoff(() =>
-      this.requestModel(this.getGenerationSystemInstruction(), promptPayload, pdfText),
+    const draft = normalizeArabicNumerals(await this.requestModel(
+      this.getGenerationSystemInstruction(),
+      promptPayload,
+      pdfText,
+      'notes-draft',
     ));
 
     console.log('Verifying notes against extracted source facts...');
-    const verified = normalizeArabicNumerals(await this.executeWithBackoff(() =>
-      this.requestModel(
-        this.getVerificationSystemInstruction(),
-        this.buildVerificationPrompt(pdfText, draft, pageRangeLabel),
-        pdfText,
-      ),
+    const verified = normalizeArabicNumerals(await this.requestModel(
+      this.getVerificationSystemInstruction(),
+      this.buildVerificationPrompt(pdfText, draft, pageRangeLabel),
+      pdfText,
+      'fact-verification',
     ));
 
     return this.guardUnsupportedNumbers(verified, pdfText);
@@ -109,7 +113,12 @@ ${sourceText}
 ${draft}`;
   }
 
-  private async requestModel(systemInstruction: string, contents: string, sourceText: string): Promise<string> {
+  private async requestModel(
+    systemInstruction: string,
+    contents: string,
+    sourceText: string,
+    stage: 'notes-draft' | 'fact-verification',
+  ): Promise<string> {
     if (this.apiKeys.length === 0) {
       throw new Error('No Gemini API keys are configured.');
     }
@@ -118,6 +127,11 @@ ${draft}`;
     for (let keyIndex = 0; keyIndex < this.apiKeys.length; keyIndex += 1) {
       if (this.failedKeyIndexes.has(keyIndex)) continue;
 
+      const maxOutputTokens = this.getOutputTokenBudget(sourceText);
+      console.log(
+        `Gemini ${stage} request: sourceText.length=${sourceText.length}, ` +
+        `max_output_tokens=${maxOutputTokens}.`,
+      );
       console.log(`Trying Gemini API key ${keyIndex + 1}/${this.apiKeys.length}.`);
       try {
         const ai = new GoogleGenAI({ apiKey: this.apiKeys[keyIndex] });
@@ -128,9 +142,17 @@ ${draft}`;
             systemInstruction,
             temperature: 0,
             candidateCount: 1,
-            maxOutputTokens: this.getOutputTokenBudget(sourceText),
+            maxOutputTokens,
           } as any,
         });
+        const finishReason = String(response.candidates?.[0]?.finishReason || 'UNKNOWN');
+        if (finishReason !== 'STOP') {
+          console.warn(
+            `Gemini ${stage} response did not stop normally: finishReason=${finishReason}, ` +
+            `sourceText.length=${sourceText.length}, max_output_tokens=${maxOutputTokens}. ` +
+            'The generated notes may be truncated.',
+          );
+        }
         const text = response.text || '';
         if (!text.trim()) {
           throw new Error('AI returned an empty notes response.');
