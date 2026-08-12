@@ -5,14 +5,13 @@ const genai_1 = require("@google/genai");
 const config_1 = require("./config");
 class GeminiClient {
     apiKeys;
-    failedKeyIndexes = new Set();
     constructor(apiKeys) {
         this.apiKeys = apiKeys?.length ? [...apiKeys] : (0, config_1.getGeminiApiKeyPool)();
         if (this.apiKeys.length === 0) {
             console.warn('WARNING: GEMINI_API_KEY is not set in environment variables.');
         }
     }
-    async generateNotesForPdf(pdfText, pageRangeLabel) {
+    async generateNotesForPdf(pdfText, pageRangeLabel, callbacks = {}, existingDraft) {
         const promptPayload = `नीचे दिया गया पाठ पीडीएफ का मुख्य स्रोत है।
 आपका कार्य इस पीडीएफ के आधार पर हिंदी में संक्षिप्त, सटीक और पूर्ण revision notes तैयार करना है।
 
@@ -39,11 +38,49 @@ ${pdfText}
 - '[TABLE START]', '[TABLE ROW]', '[TABLE END]', और '[OCR TABLE LAYOUT]' जैसे extraction markers को अंतिम notes में न लिखें।
 - व्याख्यात्मक भाषा हिंदी रखें, लेकिन source में English proper nouns, book/work titles, acronyms, और official names हों तो उन्हें source की original spelling में ही रखें।
 - भाषा हिंदी रहे, लेकिन सभी अंक केवल अंग्रेज़ी/Arabic digits 0-9 में लिखें। उदाहरण: 2026, 100, ₹15,000। देवनागरी अंक ०-९ का उपयोग बिल्कुल न करें।`;
-        console.log('Generating compact, source-grounded notes draft...');
-        const draft = (0, config_1.normalizeArabicNumerals)(await this.requestModel(this.getGenerationSystemInstruction(), promptPayload, pdfText, 'notes-draft'));
+        let draft;
+        if (existingDraft?.trim()) {
+            draft = (0, config_1.normalizeArabicNumerals)(existingDraft);
+            console.log('Reusing saved Gemini notes draft; skipping notes-generation request.');
+        }
+        else {
+            console.log('Generating compact, source-grounded notes draft...');
+            draft = (0, config_1.normalizeArabicNumerals)(await this.requestModel(this.getGenerationSystemInstruction(), promptPayload, pdfText, 'notes-draft'));
+            await callbacks.onDraft?.(draft);
+        }
         console.log('Verifying notes against extracted source facts...');
         const verified = (0, config_1.normalizeArabicNumerals)(await this.requestModel(this.getVerificationSystemInstruction(), this.buildVerificationPrompt(pdfText, draft, pageRangeLabel), pdfText, 'fact-verification'));
-        return this.guardUnsupportedNumbers(verified, pdfText);
+        const guarded = this.guardUnsupportedNumbers(verified, pdfText);
+        await callbacks.onVerified?.(guarded);
+        return guarded;
+    }
+    async verifySavedDraft(pdfText, draft, pageRangeLabel) {
+        return this.generateNotesForPdf(pdfText, pageRangeLabel, {}, draft);
+    }
+    /**
+     * Translate only the already verified Hindi Markdown. This deliberately does
+     * not revisit OCR/source text, so translation cannot replace the Hindi
+     * pipeline's factual authority or change its established behavior.
+     */
+    async translateVerifiedNotesToEnglish(hindiMarkdown) {
+        console.log('Translating verified Hindi notes into English...');
+        const protectedSource = this.protectNumericTokens(hindiMarkdown);
+        let translated = (0, config_1.normalizeArabicNumerals)(await this.requestModel(this.getEnglishTranslationSystemInstruction(), this.buildEnglishTranslationPrompt(protectedSource.text), protectedSource.text, 'english-translation'));
+        let missingPlaceholders = this.findMissingNumericPlaceholders(protectedSource.values, translated);
+        for (let repairAttempt = 1; repairAttempt <= 2 && missingPlaceholders.length > 0; repairAttempt += 1) {
+            console.warn(`English translation is missing ${missingPlaceholders.length} numeric placeholder(s); ` +
+                `running source-grounded repair pass ${repairAttempt}/2.`);
+            translated = (0, config_1.normalizeArabicNumerals)(await this.requestModel(this.getEnglishTranslationRepairSystemInstruction(), this.buildEnglishTranslationRepairPrompt(protectedSource, translated, missingPlaceholders), protectedSource.text, 'english-translation-repair'));
+            missingPlaceholders = this.findMissingNumericPlaceholders(protectedSource.values, translated);
+        }
+        missingPlaceholders = this.findMissingNumericPlaceholders(protectedSource.values, translated);
+        if (missingPlaceholders.length > 0) {
+            console.warn(`English translation still lacks ${missingPlaceholders.length} numeric placeholder(s) after repair; ` +
+                'adding source-preserved numeric facts before finalization.');
+            translated = this.appendMissingNumericFacts(translated, missingPlaceholders);
+        }
+        const restoredTranslation = this.restoreNumericPlaceholders(translated, protectedSource.values);
+        return this.verifyEnglishTranslation(restoredTranslation);
     }
     getGenerationSystemInstruction() {
         return [
@@ -63,6 +100,18 @@ ${pdfText}
 The supplied PDF extraction is the sole authority. Do not use outside knowledge. Internally make a checklist of every source name, date, number, percentage, amount, ranking, winner/recipient, title, organisation, location, scheme/act/policy, definition, and important list relationship. Then revise the draft notes against that checklist.
 
 Return only the complete corrected Markdown notes. Keep all supported source facts and important list members. Remove invented, unsupported, substituted, or conflicting claims. When a source-supported high-value fact is missing, restore it as a compact bullet. Preserve exact source values and relationships; never replace uncertain OCR with a likely-looking value. Keep the result concise by removing explanation and repetition, not by dropping factual data.`;
+    }
+    getEnglishTranslationSystemInstruction() {
+        return `You translate verified Hindi competitive-exam revision notes into English.
+
+The supplied Hindi Markdown is the complete authority. Translate text faithfully, but never summarize, omit, expand, reorganize, add facts, or correct facts from outside knowledge. Preserve Markdown structure exactly where practical: heading order, bullet order, bold emphasis, numbered lists, and every Markdown table row/column. Keep all numbers, dates, percentages, currency amounts, ranks, acronyms, official names, existing English text, and proper nouns exactly as written unless a direct English translation is explicitly present in the Hindi text.
+
+Return only English Markdown. Do not add translation notes, explanations, a cover page, or any commentary.`;
+    }
+    getEnglishTranslationRepairSystemInstruction() {
+        return `You repair a translated English Markdown study guide using the verified Hindi Markdown as the only authority.
+
+Return the complete corrected English Markdown only. Preserve the English draft's structure and wording wherever it is already faithful. Restore every listed missing numeric value exactly as digits in its correct corresponding fact, date, table cell, bullet, or list. Never spell numeric values out as words, never summarize, and never add outside knowledge.`;
     }
     buildVerificationPrompt(sourceText, draft, pageRangeLabel) {
         return `Verify and finalize the draft notes below.
@@ -84,60 +133,187 @@ ${sourceText}
 === DRAFT NOTES TO VERIFY ===
 ${draft}`;
     }
+    buildEnglishTranslationPrompt(hindiMarkdown) {
+        return `Translate the verified Hindi notes below into English Markdown.
+
+Mandatory preservation rules:
+1. Keep the same major headings, heading order, bullets, tables, table rows, table columns, and key-value relationships.
+2. Preserve every number, date, year, percentage, currency amount, ranking, acronym, organisation, proper noun, title, and existing English phrase exactly. Do not translate or alter numeric formatting.
+3. Translate Hindi explanatory text into simple, exam-friendly English only.
+4. Do not summarize, omit data, combine bullets, add facts, or use outside knowledge.
+5. Return Markdown only; do not state that this is a translation.
+
+Numeric preservation protocol:
+- Every token like [[VALUE_A]] is a protected source number.
+- Copy every protected token exactly, without changing its letters, digits, brackets, or order within its fact.
+- Never remove, combine, split, translate, or renumber protected tokens.
+
+=== VERIFIED HINDI MARKDOWN ===
+${hindiMarkdown}`;
+    }
+    buildEnglishTranslationRepairPrompt(protectedSource, englishMarkdown, missingPlaceholders) {
+        const missingDetails = missingPlaceholders
+            .map((item) => `${item.placeholder} = ${item.value}\nSource context: ${item.sourceLine}`)
+            .join('\n');
+        return `Repair the English translation below. The following protected numeric tokens are present in the source but missing from the English draft:
+
+${missingDetails}
+
+Restore each exact placeholder in the matching source fact. Preserve every other protected placeholder too. Return the complete repaired English Markdown, not a patch or explanation.
+
+=== VERIFIED HINDI MARKDOWN ===
+${protectedSource.text}
+
+=== ENGLISH DRAFT TO REPAIR ===
+${englishMarkdown}`;
+    }
     async requestModel(systemInstruction, contents, sourceText, stage) {
         if (this.apiKeys.length === 0) {
             throw new Error('No Gemini API keys are configured.');
         }
         let lastError = 'unknown API error';
+        // Key failures are request-specific. A key that failed for draft generation
+        // must still be available for the independent verification request.
+        const failedKeyIndexes = new Set();
         for (let keyIndex = 0; keyIndex < this.apiKeys.length; keyIndex += 1) {
-            if (this.failedKeyIndexes.has(keyIndex))
+            if (failedKeyIndexes.has(keyIndex))
                 continue;
-            const maxOutputTokens = this.getOutputTokenBudget(sourceText);
+            const maxOutputTokens = this.getOutputTokenBudget(sourceText, stage);
             console.log(`Gemini ${stage} request: sourceText.length=${sourceText.length}, ` +
                 `max_output_tokens=${maxOutputTokens}.`);
             console.log(`Trying Gemini API key ${keyIndex + 1}/${this.apiKeys.length}.`);
-            try {
-                const ai = new genai_1.GoogleGenAI({ apiKey: this.apiKeys[keyIndex] });
-                const response = await ai.models.generateContent({
-                    model: config_1.CONFIG.modelName,
-                    contents,
-                    config: {
-                        systemInstruction,
-                        temperature: 0,
-                        candidateCount: 1,
-                        maxOutputTokens,
-                    },
-                });
-                const finishReason = String(response.candidates?.[0]?.finishReason || 'UNKNOWN');
-                if (finishReason !== 'STOP') {
-                    console.warn(`Gemini ${stage} response did not stop normally: finishReason=${finishReason}, ` +
-                        `sourceText.length=${sourceText.length}, max_output_tokens=${maxOutputTokens}. ` +
-                        'The generated notes may be truncated.');
+            let attempt = 0;
+            while (attempt < config_1.CONFIG.requestRetries) {
+                attempt += 1;
+                try {
+                    const ai = new genai_1.GoogleGenAI({ apiKey: this.apiKeys[keyIndex] });
+                    const response = await ai.models.generateContent({
+                        model: config_1.CONFIG.modelName,
+                        contents,
+                        config: {
+                            systemInstruction,
+                            temperature: 0,
+                            candidateCount: 1,
+                            maxOutputTokens,
+                        },
+                    });
+                    const finishReason = String(response.candidates?.[0]?.finishReason || 'UNKNOWN');
+                    if (finishReason !== 'STOP') {
+                        console.warn(`Gemini ${stage} response did not stop normally: finishReason=${finishReason}, ` +
+                            `sourceText.length=${sourceText.length}, max_output_tokens=${maxOutputTokens}. ` +
+                            'The generated response may be truncated.');
+                    }
+                    const text = response.text || '';
+                    if (!text.trim())
+                        throw new Error('AI returned an empty notes response.');
+                    console.log(`Gemini API key ${keyIndex + 1}/${this.apiKeys.length} succeeded on attempt ${attempt}.`);
+                    return text;
                 }
-                const text = response.text || '';
-                if (!text.trim()) {
-                    throw new Error('AI returned an empty notes response.');
+                catch (error) {
+                    lastError = this.redactKeyValues(error?.message || String(error));
+                    const permanent = this.isPermanentApiError(error);
+                    if (permanent || attempt >= config_1.CONFIG.requestRetries)
+                        break;
+                    const sleepMs = Math.min(30000, 2000 * Math.pow(2, attempt - 1));
+                    console.warn(`Gemini ${stage} key ${keyIndex + 1}/${this.apiKeys.length} attempt ${attempt} failed ` +
+                        `(${lastError}); retrying in ${sleepMs / 1000}s.`);
+                    await this.sleep(sleepMs);
                 }
-                console.log(`Gemini API key ${keyIndex + 1}/${this.apiKeys.length} succeeded.`);
-                return text;
             }
-            catch (error) {
-                this.failedKeyIndexes.add(keyIndex);
-                lastError = this.redactKeyValues(error?.message || String(error));
-                console.warn(`Gemini API key ${keyIndex + 1}/${this.apiKeys.length} failed; trying the next configured key.`);
-            }
+            failedKeyIndexes.add(keyIndex);
+            console.warn(`Gemini API key ${keyIndex + 1}/${this.apiKeys.length} failed for ${stage}; trying the next configured key.`);
         }
         throw new Error(`All configured Gemini API keys failed. Last error: ${lastError}`);
+    }
+    isPermanentApiError(error) {
+        const message = String(error?.message || error || '').toLowerCase();
+        const status = Number(error?.status || error?.statusCode || 0);
+        return status === 400 || status === 401 || status === 403 ||
+            message.includes('permission_denied') || message.includes('api key not valid') ||
+            message.includes('invalid argument');
     }
     redactKeyValues(message) {
         return this.apiKeys.reduce((redacted, key) => redacted.split(key).join('[redacted]'), message);
     }
-    getOutputTokenBudget(sourceText) {
+    getOutputTokenBudget(sourceText, stage) {
+        if (stage === 'english-translation' || stage === 'english-translation-repair') {
+            return config_1.CONFIG.maxOutputTokens;
+        }
         // A source-aware ceiling discourages article-sized answers while leaving
-        // enough room for fact-dense 20-40 page PDFs. It is a ceiling, not a fixed
-        // output target, so the model may return shorter notes.
+        // enough room for fact-dense 20-40 page PDFs. Note generation and
+        // verification remain compact, unlike the full-fidelity translation step.
         const sourceAwareBudget = Math.ceil(sourceText.length * 0.55);
         return Math.min(config_1.CONFIG.maxOutputTokens, Math.max(4096, sourceAwareBudget));
+    }
+    verifyEnglishTranslation(englishMarkdown) {
+        const englishTableRows = this.countMarkdownTableRows(englishMarkdown);
+        const englishBullets = this.countMarkdownBullets(englishMarkdown);
+        if (englishTableRows === 0 && englishBullets === 0) {
+            throw new Error('English translation returned no usable Markdown content.');
+        }
+        return englishMarkdown;
+    }
+    appendMissingNumericFacts(translated, missingPlaceholders) {
+        const lines = missingPlaceholders
+            .map((item) => `- ${item.sourceLine}`)
+            .join('\n');
+        return `${translated.trimEnd()}\n\n### Source-preserved numeric facts\n${lines}`;
+    }
+    findMissingNumericTokens(source, translated) {
+        const tokenPattern = /₹?\d[\d,]*(?:\.\d+)?%?/g;
+        // Repeated years (for example, 2025 in several bullets) may be safely
+        // consolidated by a faithful translation. Require each distinct factual
+        // value to survive, while structural table/bullet warnings catch broader
+        // presentation changes separately.
+        const sourceTokens = new Set((0, config_1.normalizeArabicNumerals)(source).match(tokenPattern) || []);
+        const translatedTokens = new Set((0, config_1.normalizeArabicNumerals)(translated).match(tokenPattern) || []);
+        return [...sourceTokens].filter((token) => !translatedTokens.has(token));
+    }
+    protectNumericTokens(markdown) {
+        const normalized = (0, config_1.normalizeArabicNumerals)(markdown);
+        const tokenPattern = /(?:\u20B9)?\d[\d,]*(?:\.\d+)?%?/g;
+        const values = [];
+        let counter = 0;
+        const text = normalized.replace(tokenPattern, (value) => {
+            counter += 1;
+            const placeholder = `[[VALUE_${this.toAlphabeticToken(counter)}]]`;
+            values.push({ placeholder, value, sourceLine: '' });
+            return placeholder;
+        });
+        const lines = text.split(/\r?\n/);
+        values.forEach((item) => {
+            item.sourceLine = lines.find((line) => line.includes(item.placeholder))?.trim() || item.value;
+        });
+        return { text, values };
+    }
+    toAlphabeticToken(value) {
+        let number = value;
+        let token = '';
+        while (number > 0) {
+            number -= 1;
+            token = String.fromCharCode(65 + (number % 26)) + token;
+            number = Math.floor(number / 26);
+        }
+        return token || 'A';
+    }
+    findMissingNumericPlaceholders(values, translated) {
+        return values.filter((item) => !translated.includes(item.placeholder));
+    }
+    restoreNumericPlaceholders(translated, values) {
+        return values.reduce((output, item) => output.split(item.placeholder).join(item.value), translated);
+    }
+    countMarkdownTableRows(markdown) {
+        return markdown
+            .split(/\r?\n/)
+            .filter((line) => /^\s*\|.*\|\s*$/.test(line))
+            .filter((line) => !/^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line))
+            .length;
+    }
+    countMarkdownBullets(markdown) {
+        return markdown
+            .split(/\r?\n/)
+            .filter((line) => /^\s*(?:[-*+]\s+|\d+[.)]\s+)/.test(line))
+            .length;
     }
     /**
      * Prevent the model from presenting a number that is not present on the

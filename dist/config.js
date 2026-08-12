@@ -16,6 +16,7 @@ exports.CONFIG = {
     throttleMs: 5000,
     backoff429Ms: 36000,
     maxRetries: 10,
+    requestRetries: parseInt(process.env.GEMINI_REQUEST_RETRIES || '3', 10),
     maxOutputTokens: parseInt(process.env.MAX_OUTPUT_TOKENS || '65536', 10),
 };
 function uniqueKeys(keys) {

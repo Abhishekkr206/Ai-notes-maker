@@ -4,3 +4,4 @@ notes_outputs/
 uploads/
 /*.pdf
 /*.md
+cache/

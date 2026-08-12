@@ -166,6 +166,55 @@
       margin-top: 1rem;
     }
 
+    .note-download-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      grid-column: 1 / -1;
+      padding: 0.7rem 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .note-download-name {
+      min-width: 0;
+      overflow-wrap: anywhere;
+      font-weight: 700;
+    }
+
+    .note-download-buttons {
+      display: flex;
+      flex-shrink: 0;
+      gap: 0.5rem;
+    }
+
+    .note-download-buttons .btn-secondary {
+      width: auto;
+      padding: 0.65rem 0.8rem;
+      white-space: nowrap;
+      font-size: 0.85rem;
+    }
+
+    .note-download-buttons .btn-secondary[aria-disabled="true"] {
+      opacity: 0.45;
+      pointer-events: none;
+    }
+
+    .zip-downloads {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.6rem;
+      grid-column: 1 / -1;
+      margin-top: 0.7rem;
+    }
+
+    @media (max-width: 640px) {
+      .note-download-row { align-items: flex-start; flex-direction: column; }
+      .note-download-buttons { width: 100%; }
+      .note-download-buttons .btn-secondary { flex: 1; }
+      .zip-downloads { grid-template-columns: 1fr; }
+    }
+
     .btn-secondary {
       display: inline-flex;
       align-items: center;
@@ -227,6 +276,14 @@
           </select>
         </div>
 
+        <div class="form-group" style="margin-top: -2px;">
+          <label style="display: flex; align-items: center; gap: 9px; cursor: pointer; font-weight: 600;">
+            <input type="checkbox" id="generate-english" style="width: 16px; height: 16px; accent-color: #2563eb;">
+            Also create English PDF
+          </label>
+          <p style="margin: 6px 0 0 25px; color: var(--text-muted); font-size: 13px;">Translates the verified Hindi notes; your Hindi PDF remains unchanged.</p>
+        </div>
+
         <div class="form-group">
           <label>PDF files</label>
           <div class="dropzone" id="dropzone">
@@ -240,6 +297,13 @@
 
         <button type="submit" class="btn" id="submit-btn" disabled>Generate notes</button>
       </form>
+    </div>
+
+    <div class="card" id="resume-card">
+      <h2 style="margin:0; font-size:18px;">Saved jobs</h2>
+      <p style="margin:5px 0 12px; color:var(--text-muted); font-size:13px;">Resume after Gemini fails without repeating OCR.</p>
+      <button type="button" class="btn-secondary" id="refresh-jobs-btn">Refresh saved jobs</button>
+      <div id="saved-jobs" style="margin-top:14px; color:var(--text-muted); font-size:13px;">Loading saved jobs...</div>
     </div>
 
     <div class="card hidden" id="status-card">
@@ -260,9 +324,142 @@
     const terminal = document.getElementById('terminal');
     const downloadBox = document.getElementById('download-box');
     const timingBox = document.getElementById('timing-box');
+    const savedJobs = document.getElementById('saved-jobs');
+    const refreshJobsBtn = document.getElementById('refresh-jobs-btn');
 
     let selectedFiles = [];
     let currentEventSource = null;
+
+    const escapeHtml = (value) => String(value).replace(/[&<>'"]/g, (char) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;'
+    }[char]));
+
+    const formatJobDate = (value) => {
+      try { return new Date(value).toLocaleString(); } catch (_error) { return value; }
+    };
+
+    const renderDownloadLinks = (outputs) => {
+      const groups = new Map();
+      outputs.filter((file) => file.endsWith('.pdf')).forEach((file) => {
+        const english = file.endsWith('_english.pdf');
+        const base = english ? file.slice(0, -'_english.pdf'.length) : file.slice(0, -'.pdf'.length);
+        const group = groups.get(base) || { hindi: null, english: null };
+        group[english ? 'english' : 'hindi'] = file;
+        groups.set(base, group);
+      });
+
+      downloadBox.innerHTML = '';
+      groups.forEach((group, base) => {
+        const row = document.createElement('div');
+        row.className = 'note-download-row';
+        const name = document.createElement('div');
+        name.className = 'note-download-name';
+        name.innerText = base.replace(/^notes_/, '');
+        const buttons = document.createElement('div');
+        buttons.className = 'note-download-buttons';
+        [['Hindi PDF', group.hindi], ['English PDF', group.english]].forEach(([label, file]) => {
+          const link = document.createElement('a');
+          link.className = 'btn-secondary';
+          link.innerText = label;
+          if (file) {
+            link.href = `/download/pdf/${encodeURIComponent(file)}`;
+            link.target = '_blank';
+          } else {
+            link.setAttribute('aria-disabled', 'true');
+            link.title = `${label} was not generated`;
+          }
+          buttons.appendChild(link);
+        });
+        row.appendChild(name);
+        row.appendChild(buttons);
+        downloadBox.appendChild(row);
+      });
+
+      const zipButtons = document.createElement('div');
+      zipButtons.className = 'zip-downloads';
+      [['Download Hindi PDFs (ZIP)', 'hindi'], ['Download English PDFs (ZIP)', 'english']].forEach(([label, language]) => {
+        const link = document.createElement('a');
+        link.className = 'btn-secondary';
+        link.innerText = label;
+        const files = [...groups.values()]
+          .map((group) => group[language])
+          .filter(Boolean);
+        if (files.length > 0) {
+          link.href = `/download/zip/${language}?files=${encodeURIComponent(files.join(','))}`;
+          link.target = '_blank';
+        } else {
+          link.setAttribute('aria-disabled', 'true');
+          link.title = `No ${language} PDF was generated in this run`;
+        }
+        zipButtons.appendChild(link);
+      });
+      downloadBox.appendChild(zipButtons);
+      downloadBox.classList.toggle('hidden', groups.size === 0);
+    };
+
+    const refreshSavedJobs = async () => {
+      try {
+        const response = await fetch('/api/resumable-jobs');
+        const jobs = await response.json();
+        if (!Array.isArray(jobs) || jobs.length === 0) {
+          savedJobs.innerText = 'No saved resumable jobs.';
+          return;
+        }
+        savedJobs.innerHTML = jobs.map((job) => `
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; padding:10px 0; border-top:1px solid var(--border);">
+            <div><strong>${escapeHtml(job.originalName)}</strong><br><span>${job.pageCount || '?'} pages - saved at ${escapeHtml(formatJobDate(job.updatedAt))} - checkpoint: ${escapeHtml(job.stage)}</span></div>
+            <button type="button" class="btn-secondary resume-job-btn" data-job-id="${escapeHtml(job.jobId)}">Resume</button>
+          </div>`).join('');
+        savedJobs.querySelectorAll('.resume-job-btn').forEach((button) => {
+          button.addEventListener('click', () => resumeJob(button.dataset.jobId));
+        });
+      } catch (_error) {
+        savedJobs.innerText = 'Could not load saved jobs.';
+      }
+    };
+
+    const resumeJob = async (jobId) => {
+      statusCard.classList.remove('hidden');
+      terminal.innerText = 'Resuming saved job from its latest checkpoint...\n';
+      downloadBox.classList.add('hidden');
+      timingBox.classList.add('hidden');
+      resetEventSource();
+      const payload = {
+        apiKey: document.getElementById('api-key').value,
+        modelName: document.getElementById('model-select').value,
+        generateEnglish: document.getElementById('generate-english').checked,
+      };
+      try {
+        const response = await fetch(`/api/resume/${encodeURIComponent(jobId)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (!response.ok) {
+          const body = await response.json().catch(() => ({}));
+          terminal.innerText += `\nError: ${body.error || 'Resume failed'}`;
+          return;
+        }
+        currentEventSource = new EventSource('/api/logs');
+        currentEventSource.onmessage = (event) => {
+          const data = JSON.parse(event.data);
+          terminal.innerText += data.log + '\n';
+          terminal.scrollTop = terminal.scrollHeight;
+          if (data.status === 'COMPLETE' || data.status === 'PARTIAL' || data.status === 'ERROR') {
+            resetEventSource();
+            refreshSavedJobs();
+            if ((data.status === 'COMPLETE' || data.status === 'PARTIAL') && Array.isArray(data.outputs) && data.outputs.length > 0) {
+              renderDownloadLinks(data.outputs);
+            }
+          }
+        };
+      } catch (error) {
+        terminal.innerText += `\nConnection failed: ${error.message}`;
+      }
+    };
+
+    refreshJobsBtn.addEventListener('click', refreshSavedJobs);
+    refreshSavedJobs();
 
     const resetEventSource = () => {
       if (currentEventSource) {
@@ -331,6 +528,7 @@
       if (apiKey) formData.append('apiKey', apiKey);
       const modelSelect = document.getElementById('model-select').value;
       if (modelSelect) formData.append('modelName', modelSelect);
+      if (document.getElementById('generate-english').checked) formData.append('generateEnglish', 'true');
 
       try {
         const response = await fetch('/api/transcode', {
@@ -360,7 +558,7 @@
           terminal.innerText += data.log + '\n';
           terminal.scrollTop = terminal.scrollHeight;
 
-          if (data.status === 'COMPLETE') {
+          if (data.status === 'COMPLETE' || data.status === 'PARTIAL') {
             resetEventSource();
             submitBtn.disabled = false;
             if (Array.isArray(data.timings) && data.timings.length > 0) {
@@ -369,38 +567,7 @@
               timingBox.classList.remove('hidden');
             }
             if (Array.isArray(data.outputs) && data.outputs.length > 0) {
-              downloadBox.innerHTML = '';
-
-              const downloadAllLink = document.createElement('a');
-              downloadAllLink.href = '/download/all';
-              downloadAllLink.target = '_blank';
-              downloadAllLink.className = 'btn-secondary';
-              downloadAllLink.style.fontWeight = '700';
-              downloadAllLink.innerHTML = `
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M12 5v14M5 12h14" />
-                </svg>
-                Download All PDFs
-              `;
-              downloadBox.appendChild(downloadAllLink);
-
-              data.outputs.forEach((outputFile) => {
-                const downloadLink = document.createElement('a');
-                downloadLink.href = `/download/pdf/${encodeURIComponent(outputFile)}`;
-                downloadLink.target = '_blank';
-                downloadLink.className = 'btn-secondary';
-                downloadLink.innerHTML = `
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M6 2h9l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"></path>
-                    <path d="M14 2v6h6"></path>
-                    <path d="M9 14h6M9 18h6"></path>
-                  </svg>
-                  ${outputFile}
-                `;
-                downloadBox.appendChild(downloadLink);
-              });
-
-              downloadBox.classList.remove('hidden');
+              renderDownloadLinks(data.outputs);
             }
           } else if (data.status === 'ERROR') {
             resetEventSource();

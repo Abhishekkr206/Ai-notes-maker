@@ -48,6 +48,7 @@ async function main() {
         const pdfExtractor = new pdf_extractor_1.PdfExtractor();
         const geminiClient = new gemini_client_1.GeminiClient();
         const renderer = new renderer_1.StudyGuideRenderer();
+        const generateEnglish = process.env.GENERATE_ENGLISH_NOTES === 'true';
         const batchStartedAt = Date.now();
         for (const rawPath of args) {
             const fileStartedAt = Date.now();
@@ -67,6 +68,14 @@ async function main() {
             const outputFileName = `notes_${path_1.default.basename(pdfInputPath)}`;
             const outputPdfPath = path_1.default.join(config_1.CONFIG.outputDir, outputFileName);
             await renderer.renderPdf(markdownNotes, outputPdfPath, pageRangeLabel);
+            if (generateEnglish) {
+                console.log('Translating verified Hindi notes to English...');
+                const englishNotes = await geminiClient.translateVerifiedNotesToEnglish(markdownNotes);
+                const englishOutputFileName = `notes_${path_1.default.basename(pdfInputPath, path_1.default.extname(pdfInputPath))}_english.pdf`;
+                const englishOutputPdfPath = path_1.default.join(config_1.CONFIG.outputDir, englishOutputFileName);
+                await renderer.renderPdf(englishNotes, englishOutputPdfPath, `${pageRangeLabel} · English`);
+                console.log(`   English PDF Output: ${englishOutputPdfPath}`);
+            }
             console.log(`\n✅ Completed notes for ${path_1.default.basename(pdfInputPath)}.`);
             console.log(`   PDF Output: ${outputPdfPath}`);
             console.log(`   ⏱ Processing time: ${formatDuration(Date.now() - fileStartedAt)}`);
